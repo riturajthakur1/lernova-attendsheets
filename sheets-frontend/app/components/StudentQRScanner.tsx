@@ -1,662 +1,173 @@
-'use client';
+"use client";
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { X, QrCode, CheckCircle, AlertCircle, Camera, Search } from 'lucide-react';
-import { Html5Qrcode } from 'html5-qrcode';
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import Image from "next/image";
+import { AlertCircle, ArrowRight, BookOpen, CalendarDays, Camera, Check, CheckCircle2, Clock3, Info, LoaderCircle, QrCode, ShieldCheck, Smartphone, X } from "lucide-react";
+import type { Html5Qrcode } from "html5-qrcode";
+import { authRequest } from "@/lib/auth-context-email";
+import ModalLayer from "./ModalLayer";
+import "./StudentQRScanner.css";
 
-interface ClassInfo {
-    classid: string;
-    classname: string;
-    teachername: string;
+interface ClassInfo { classid: string | number; classname: string; teachername?: string; context?: string }
+interface StudentQRScannerProps { onClose: () => void; classes: ClassInfo[] }
+type Phase = "idle" | "starting" | "scanning" | "processing" | "success" | "error";
+interface ScanResult {
+  success: boolean; message?: string; class_name?: string; session_number?: number; session_name?: string;
+  date?: string; marked_at?: string; start_time?: string; end_time?: string; device_name?: string;
+}
+interface Confirmation extends ScanResult { confirmedClass: string; confirmedDate: string }
+
+async function releaseCamera(engine: Html5Qrcode | null) {
+  if (!engine) return;
+  try { if (engine.isScanning) await engine.stop(); } catch { /* The engine may already be stopping. */ }
+  try { engine.clear(); } catch { /* Its DOM host may have unmounted. */ }
 }
 
-interface StudentQRScannerProps {
-    onClose: () => void;
-    classes: ClassInfo[];
+function displayDate(value?: string) {
+  if (!value) return "";
+  const date = new Date(value.length === 10 ? `${value}T12:00:00` : value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+}
+function displayTime(value?: string) {
+  if (!value) return "";
+  if (/^\d{2}:\d{2}/.test(value)) {
+    const [hour, minute] = value.split(":").map(Number);
+    return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour >= 12 ? "PM" : "AM"}`;
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
-export const StudentQRScanner: React.FC<StudentQRScannerProps> = ({
-    onClose,
-    classes,
-}) => {
-    const [selectedClass, setSelectedClass] = useState<string>('');
-    const [scanning, setScanning] = useState<boolean>(false);
-    const [result, setResult] = useState<{ success: boolean; message: string } | null>(null);
-    const [debugInfo, setDebugInfo] = useState<string>('');
-    const [processing, setProcessing] = useState<boolean>(false);
-    const [searchQuery, setSearchQuery] = useState<string>('');
-    const html5QrRef = useRef<Html5Qrcode | null>(null);
-    const isCleaningUpRef = useRef<boolean>(false);
-    const isScanningRef = useRef<boolean>(false);
-    const processingRef = useRef<boolean>(false);
-    const selectedClassRef = useRef<string>('');
-    const lastScannedCodeRef = useRef<string>('');
-    const lastScanTimeRef = useRef<number>(0);
+export function StudentQRScanner({ onClose, classes }: StudentQRScannerProps) {
+  const [selectedId, setSelectedId] = useState("");
+  const [choosingClass, setChoosingClass] = useState(true);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [error, setError] = useState("");
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const engineRef = useRef<Html5Qrcode | null>(null);
+  const mountedRef = useRef(false);
+  const busyRef = useRef(false);
+  const openingRef = useRef(false);
+  const attemptRef = useRef(0);
+  const selectedRef = useRef<ClassInfo | undefined>(undefined);
+  const scannerId = `lernova-student-scanner-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const selectedClass = classes.find(cls => String(cls.classid) === selectedId);
+  const cameraOn = phase === "scanning" || phase === "processing";
+  const working = phase === "starting" || phase === "processing";
 
-    // Keep refs in sync
-    useEffect(() => {
-        processingRef.current = processing;
-    }, [processing]);
-
-    useEffect(() => {
-        selectedClassRef.current = selectedClass;
-    }, [selectedClass]);
-
-    const stopScanning = useCallback(() => {
-        setScanning(false);
-        setProcessing(false);
-    }, []);
-
-    // ✅ OPTIMIZED: Fast scan handler with throttling
-    const onScanSuccess = useCallback(async (decodedText: string) => {
-        const now = Date.now();
-        
-        // ✅ THROTTLE: Prevent multiple scans within 1 second
-        if (now - lastScanTimeRef.current < 1000) {
-            return;
-        }
-        
-        // ✅ DUPLICATE CHECK: Skip if same code scanned recently
-        if (processingRef.current || isCleaningUpRef.current || decodedText === lastScannedCodeRef.current) {
-            return;
-        }
-        
-        // ✅ IMMEDIATE LOCK: Prevent concurrent processing
-        processingRef.current = true;
-        lastScanTimeRef.current = now;
-        lastScannedCodeRef.current = decodedText;
-        
-        // ✅ INSTANT UI FEEDBACK
-        setProcessing(true);
-    
-        console.log('[SCANNER] 🎯 QR Scanned:', decodedText.substring(0, 50) + '...');
-    
-        try {
-            let qrData: { class_id: string; date: string; code: string };
-    
-            // STEP 1: Quick parse
-            try {
-                qrData = JSON.parse(decodedText);
-            } catch {
-                throw new Error('Invalid QR code format');
-            }
-    
-            // STEP 2: Quick validation
-            if (!qrData.class_id || !qrData.date || !qrData.code) {
-                throw new Error('Invalid QR code - missing data');
-            }
-    
-            // STEP 3: Class match check
-            if (qrData.class_id !== selectedClassRef.current) {
-                throw new Error('This QR code is for a different class!');
-            }
-    
-            // ✅ STEP 4: FIXED - Check BOTH sessionStorage AND localStorage
-            const token = typeof window !== 'undefined' 
-                ? (sessionStorage.getItem('access_token') || localStorage.getItem('access_token'))
-                : null;
-            
-            if (!token) {
-                throw new Error('Please login again');
-            }
-    
-            // ✅ STEP 5: FIXED - Send the raw QR code string (backend expects this format)
-            console.log('[SCANNER] 📤 Sending to backend...');
-            console.log('🔍 SCANNED QR DATA:', qrData);
-            console.log('📅 QR Date:', qrData.date);
-            console.log('🏫 QR Class ID:', qrData.class_id);
-            console.log('🔑 QR Code:', qrData.code);
-            
-            const response = await fetch(
-                `${process.env.NEXT_PUBLIC_API_URL}/qr/scan`,
-                {
-                    method: 'POST',
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        class_id: qrData.class_id,
-                        qr_code: decodedText  // ✅ CRITICAL: Send the FULL QR string (backend parses it)
-                    })
-                }
-            );
-    
-            console.log('📥 BACKEND RESPONSE STATUS:', response.status);
-            const data = await response.json();
-            console.log('📥 BACKEND RESPONSE DATA:', data);
-    
-            if (!response.ok) {
-                // ✅ FIXED: Handle different error formats from backend
-                let errorMessage = 'Failed to mark attendance';
-                
-                if (typeof data.detail === 'string') {
-                    errorMessage = data.detail;
-                } else if (typeof data.message === 'string') {
-                    errorMessage = data.message;
-                } else if (typeof data.error === 'string') {
-                    errorMessage = data.error;
-                } else if (typeof data === 'string') {
-                    errorMessage = data;
-                }
-                
-                // 🔍 Capture debug info for mobile display
-                setDebugInfo(JSON.stringify({
-                    status: response.status,
-                    response: data,
-                    qrData: { class_id: qrData.class_id, date: qrData.date, code: qrData.code }
-                }, null, 2));
-                
-                throw new Error(errorMessage);
-            }
-    
-            console.log('[SCANNER] ✅ Success!');
-            
-            // ✅ INSTANT SUCCESS FEEDBACK
-            setResult({ 
-                success: true, 
-                message: data.message || 'Attendance marked successfully!' 
-            });
-            
-            // ✅ AUTO-CLOSE after 1.5s
-            setTimeout(() => {
-                setScanning(false);
-                setProcessing(false);
-                onClose();
-            }, 1500);
-    
-        } catch (error: unknown) {
-            console.error('[SCANNER] ❌ Error:', error instanceof Error ? error.message : String(error));
-            
-            // ✅ INSTANT ERROR FEEDBACK
-            setResult({
-                success: false,
-                message: error instanceof Error ? error.message : 'Failed to scan QR code',
-            });
-            
-            // ✅ QUICK RETRY: Clear after 2s
-            setTimeout(() => {
-                setResult(null);
-                processingRef.current = false;
-                setProcessing(false);
-                lastScannedCodeRef.current = '';
-            }, 2000);
-        }
-    }, [onClose]);
-
-    // ✅ Silent error handler (no console spam)
-    const onScanFailure = useCallback((_error: string) => {
-        // Intentionally empty - ignore scan failures
-    }, []);
-
-    useEffect(() => {
-        if (!scanning) {
-            isScanningRef.current = false;
-            return;
-        }
-
-        if (isScanningRef.current && html5QrRef.current) {
-            return;
-        }
-
-        isScanningRef.current = true;
-        isCleaningUpRef.current = false;
-
-        const setupScanner = async () => {
-            try {
-                await new Promise(resolve => setTimeout(resolve, 100));
-
-                const regionId = 'qr-reader';
-                const elem = document.getElementById(regionId);
-                
-                if (!elem) {
-                    throw new Error('Scanner element not found');
-                }
-
-                if (!isScanningRef.current) return;
-
-                if (html5QrRef.current) {
-                    try {
-                        await html5QrRef.current.stop();
-                        await html5QrRef.current.clear();
-                    } catch (e) {
-                        console.warn('[SCANNER] Cleanup failed:', e);
-                    }
-                    html5QrRef.current = null;
-                }
-
-                if (!isScanningRef.current) return;
-
-                html5QrRef.current = new Html5Qrcode(regionId);
-
-                // ✅ OPTIMIZED: High FPS for fast scanning
-                const config = {
-                    fps: 60,
-                    qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
-                        const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
-                        const size = Math.max(220, Math.min(360, Math.floor(minEdge * 0.78)));
-                        return { width: size, height: size };
-                    },
-                    aspectRatio: 1.0,
-                    disableFlip: false,
-                };
-
-                const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-
-                if (isMobile) {
-                    try {
-                        await html5QrRef.current.start(
-                            { facingMode: { exact: 'environment' } },
-                            config,
-                            onScanSuccess,
-                            onScanFailure
-                        );
-                        return;
-                    } catch {
-                        try {
-                            await html5QrRef.current.start(
-                                { facingMode: { ideal: 'environment' } },
-                                config,
-                                onScanSuccess,
-                                onScanFailure
-                            );
-                            return;
-                        } catch {
-                            await html5QrRef.current.start(
-                                { facingMode: 'environment' },
-                                config,
-                                onScanSuccess,
-                                onScanFailure
-                            );
-                            return;
-                        }
-                    }
-                }
-
-                let cameras: Array<{ id: string; label: string }> = [];
-                try {
-                    cameras = await Html5Qrcode.getCameras();
-                } catch {
-                    cameras = [];
-                }
-
-                if (cameras.length > 0) {
-                    const backCamera = cameras.find(c => {
-                        const label = (c.label || '').toLowerCase();
-                        return label.includes('back') || label.includes('rear') || label.includes('environment');
-                    });
-
-                    const selectedCamera = backCamera || cameras[cameras.length - 1];
-
-                    try {
-                        await html5QrRef.current.start(
-                            selectedCamera.id,
-                            config,
-                            onScanSuccess,
-                            onScanFailure
-                        );
-                        return;
-                    } catch {
-                        // Continue to fallback
-                    }
-                }
-
-                try {
-                    await html5QrRef.current.start(
-                        { facingMode: 'environment' },
-                        config,
-                        onScanSuccess,
-                        onScanFailure
-                    );
-                    return;
-                } catch {
-                    // Continue to final fallback
-                }
-
-                await html5QrRef.current.start(
-                    { facingMode: 'user' },
-                    config,
-                    onScanSuccess,
-                    onScanFailure
-                );
-
-            } catch (err: unknown) {
-                console.error('[SCANNER] Init failed:', err);
-                if (isScanningRef.current) {
-                    setResult({
-                        success: false,
-                        message: 'Camera access denied. Please enable camera permissions.',
-                    });
-                    setScanning(false);
-                }
-            }
-        };
-
-        setupScanner();
-
-        return () => {
-            isScanningRef.current = false;
-            isCleaningUpRef.current = true;
-            const inst = html5QrRef.current;
-            if (!inst) return;
-
-            inst
-                .stop()
-                .then(() => inst.clear())
-                .catch((err) => {
-                    console.warn('[SCANNER] Cleanup error:', err);
-                })
-                .finally(() => {
-                    if (html5QrRef.current === inst) {
-                        html5QrRef.current = null;
-                    }
-                });
-        };
-    }, [scanning, onScanSuccess, onScanFailure]);
-
-    const startScanning = () => {
-        if (!selectedClass) {
-            alert('Please select a class first');
-            return;
-        }
-
-        console.log('[SCANNER] 🎬 Starting scanner for class:', selectedClass);
-        setResult(null);
-        setProcessing(false);
-        lastScannedCodeRef.current = '';
-        lastScanTimeRef.current = 0;
-        setScanning(true);
+  useEffect(() => { selectedRef.current = selectedClass; }, [selectedClass]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      attemptRef.current += 1;
+      const engine = engineRef.current;
+      engineRef.current = null;
+      void releaseCamera(engine);
     };
+  }, []);
 
-    const filteredClasses = classes.filter(cls => {
-        const query = searchQuery.toLowerCase().trim();
-        if (!query) return true;
+  const stopCamera = useCallback(async () => {
+    attemptRef.current += 1;
+    busyRef.current = false;
+    const engine = engineRef.current;
+    engineRef.current = null;
+    await releaseCamera(engine);
+    if (mountedRef.current) setPhase("idle");
+  }, []);
 
-        const className = cls.classname?.toLowerCase() || '';
-        const teacherName = cls.teachername?.toLowerCase() || '';
+  const scanned = useCallback(async (decodedText: string) => {
+    if (busyRef.current || !mountedRef.current) return;
+    busyRef.current = true;
+    const attempt = attemptRef.current;
+    const engine = engineRef.current;
+    try { engine?.pause(true); } catch { /* A frame may arrive while the camera is stopping. */ }
+    setPhase("processing");
+    setError("");
+    try {
+      let parsed: unknown;
+      try { parsed = JSON.parse(decodedText); } catch { throw new Error("This is not a classroom QR code. Ask your teacher to display the current attendance QR."); }
+      if (decodedText.length > 4096 || !parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("This QR code is not valid for attendance.");
+      const qr = parsed as Record<string, unknown>;
+      if ((typeof qr.class_id !== "string" && typeof qr.class_id !== "number") || typeof qr.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(qr.date) || typeof qr.code !== "string" || !qr.code) throw new Error("This QR code is not valid for attendance.");
+      const currentClass = selectedRef.current;
+      if (!currentClass || String(qr.class_id) !== String(currentClass.classid)) throw new Error("This QR code belongs to a different class. Choose that class before scanning again.");
+      // One submission per user-initiated scan. Never retry a potentially committed write.
+      const data = await authRequest<ScanResult>("/qr/scan", { method: "POST", body: JSON.stringify({ class_id: String(qr.class_id), qr_code: decodedText }) });
+      if (!data.success) throw new Error(data.message || "Attendance could not be confirmed. Ask your teacher to check your record.");
+      await releaseCamera(engine);
+      if (engineRef.current === engine) engineRef.current = null;
+      if (!mountedRef.current || attempt !== attemptRef.current) return;
+      setConfirmation({ ...data, confirmedClass: data.class_name || currentClass.classname, confirmedDate: data.date || qr.date });
+      setPhase("success");
+    } catch (failure) {
+      await releaseCamera(engine);
+      if (engineRef.current === engine) engineRef.current = null;
+      if (!mountedRef.current || attempt !== attemptRef.current) return;
+      const message = failure instanceof Error ? failure.message : "The QR code could not be verified. Please try again.";
+      setError(/timed out/i.test(message) ? "We could not confirm whether attendance was saved. Ask your teacher to check your record before scanning again." : message);
+      setPhase("error");
+    }
+  }, []);
 
-        return className.includes(query) || teacherName.includes(query);
-    });
+  const startCamera = async () => {
+    if (!selectedClass || working || cameraOn || openingRef.current) return;
+    openingRef.current = true;
+    const attempt = ++attemptRef.current;
+    busyRef.current = false;
+    selectedRef.current = selectedClass;
+    setConfirmation(null);
+    setError("");
+    setPhase("starting");
+    const previous = engineRef.current;
+    engineRef.current = null;
+    await releaseCamera(previous);
+    if (!mountedRef.current || attempt !== attemptRef.current) return;
+    let engine: Html5Qrcode | null = null;
+    try {
+      const { Html5Qrcode } = await import("html5-qrcode");
+      if (!mountedRef.current || attempt !== attemptRef.current) return;
+      engine = new Html5Qrcode(scannerId, { verbose: false });
+      engineRef.current = engine;
+      // Camera permission is requested only after the student presses the camera button.
+      await engine.start({ facingMode: "environment" }, { fps: 12, aspectRatio: 1, qrbox: (width, height) => { const size = Math.max(80, Math.floor(Math.min(width, height, 360) * .74)); return { width: size, height: size }; } }, value => { if (attempt === attemptRef.current) void scanned(value); }, () => {});
+      if (!mountedRef.current || attempt !== attemptRef.current) { await releaseCamera(engine); return; }
+      if (!busyRef.current) setPhase("scanning");
+    } catch {
+      await releaseCamera(engine);
+      if (engineRef.current === engine) engineRef.current = null;
+      if (!mountedRef.current || attempt !== attemptRef.current) return;
+      setError("Camera access is unavailable. Allow camera access in your browser’s site settings, check that another app is not using it, then try again.");
+      setPhase("error");
+    } finally {
+      openingRef.current = false;
+    }
+  };
 
-    return (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg md:max-w-2xl overflow-hidden max-h-[95vh] md:max-h-[90vh] flex flex-col">
-                <div className="bg-gradient-to-r from-teal-600 to-cyan-600 px-4 md:px-6 py-4 md:py-5 flex items-center justify-between flex-shrink-0">
-                    <div>
-                        <h2 className="text-xl md:text-2xl font-bold text-white">Scan QR Code</h2>
-                        <p className="text-teal-50 text-xs md:text-sm mt-1">Mark your attendance</p>
-                    </div>
-                    <button
-                        onClick={() => {
-                            stopScanning();
-                            onClose();
-                        }}
-                        className="p-2 hover:bg-teal-700 rounded-lg transition-colors cursor-pointer"
-                    >
-                        <X className="w-5 h-5 md:w-6 md:h-6 text-white" />
-                    </button>
-                </div>
+  if (choosingClass) return <ModalLayer onClose={onClose} labelledBy="student-scanner-title"><div className="fixed inset-0 student-qr-overlay"><section className="student-qr-scanner student-qr-picker lernova-modal-surface">
+    <header className="student-qr-title"><div><span className="student-qr-step">STEP 1 OF 2</span><h1 id="student-scanner-title">Which class are you attending?</h1><p>Choose from your enrolled classes, then scan the QR displayed by your teacher.</p></div><button className="student-qr-close" onClick={onClose} aria-label="Close QR scanner"><X size={20} /></button></header>
+    <form onSubmit={event => { event.preventDefault(); if (selectedClass) setChoosingClass(false); }}>
+      <label className="student-qr-class-label"><span>Enrolled class</span><select aria-label="Choose class for QR attendance" value={selectedId} onChange={event => setSelectedId(event.target.value)} disabled={!classes.length} required><option value="">{classes.length ? 'Select a class' : 'No enrolled classes'}</option>{classes.map(cls => <option key={String(cls.classid)} value={String(cls.classid)}>{cls.classname}{cls.context ? ` · ${cls.context}` : cls.teachername ? ` · ${cls.teachername}` : ''}</option>)}</select></label>
+      {selectedClass && <div className="student-qr-selected-class"><BookOpen size={21} /><div><strong>{selectedClass.classname}</strong><small>{selectedClass.teachername || 'Teacher assignment pending'}</small>{selectedClass.context && <small>{selectedClass.context}</small>}</div></div>}
+      {!classes.length && <p className="student-qr-no-classes">Your enrolled classes will appear here. Join a class or connect your department and batch before scanning.</p>}
+      <div className="student-qr-help-note"><Camera size={18} /><p>Your camera stays off until you enable it on the next step.</p></div>
+      <footer className="student-qr-picker-actions"><button type="button" className="student-qr-button" onClick={onClose}>Cancel</button><button type="submit" className="student-qr-button primary" disabled={!selectedClass}>Continue to scanner<ArrowRight size={16} /></button></footer>
+    </form>
+  </section></div></ModalLayer>;
 
-                <div className="p-4 md:p-6 space-y-4 md:space-y-6 overflow-y-auto flex-1">
-                    {!scanning ? (
-                        <div className="space-y-4">
-                            <div>
-                                <label className="block text-sm md:text-base font-semibold text-slate-700 mb-3">
-                                    Select Class to Mark Attendance
-                                </label>
-
-                                {classes.length === 0 ? (
-                                    <div className="text-center py-8 md:py-12 bg-slate-50 rounded-xl">
-                                        <QrCode className="w-10 h-10 md:w-12 md:h-12 text-slate-400 mx-auto mb-3" />
-                                        <p className="text-sm md:text-base text-slate-600 px-4">No classes enrolled</p>
-                                        <p className="text-xs md:text-sm text-slate-500 mt-1 px-4">
-                                            Enroll in a class first to scan attendance
-                                        </p>
-                                    </div>
-                                ) : (
-                                    <>
-                                        <div className="mb-3 md:mb-4">
-                                            <div className="relative">
-                                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 md:w-5 md:h-5 text-slate-400" />
-                                                <input
-                                                    type="text"
-                                                    value={searchQuery}
-                                                    onChange={(e) => setSearchQuery(e.target.value)}
-                                                    placeholder="Search by class or teacher..."
-                                                    className="w-full pl-9 md:pl-10 pr-10 py-2 md:py-2.5 text-sm md:text-base border border-teal-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent bg-white"
-                                                />
-                                                {searchQuery && (
-                                                    <button
-                                                        onClick={() => setSearchQuery('')}
-                                                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-slate-100 rounded transition-colors"
-                                                    >
-                                                        <X className="w-4 h-4 text-slate-400" />
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </div>
-
-                                        {filteredClasses.length === 0 ? (
-                                            <div className="text-center py-8 md:py-12 bg-slate-50 rounded-xl">
-                                                <Search className="w-10 h-10 md:w-12 md:h-12 text-slate-400 mx-auto mb-3" />
-                                                <p className="text-sm md:text-base font-semibold text-slate-900 mb-1 px-4">No classes found</p>
-                                                <p className="text-xs md:text-sm text-slate-600 mb-4 px-4">
-                                                    {`No classes match "${searchQuery}"`}
-                                                </p>
-                                                <button
-                                                    onClick={() => setSearchQuery('')}
-                                                    className="px-4 py-2 bg-teal-600 text-white text-xs md:text-sm font-medium rounded-lg hover:bg-teal-700 transition-colors cursor-pointer"
-                                                >
-                                                    Clear Search
-                                                </button>
-                                            </div>
-                                        ) : (
-                                            <div
-                                                className="space-y-2 border border-slate-200 rounded-lg p-2"
-                                                style={{
-                                                    height: filteredClasses.length > 3 ? '280px' : 'auto',
-                                                    overflowY: filteredClasses.length > 3 ? 'scroll' : 'visible'
-                                                }}
-                                            >
-                                                {filteredClasses.map((cls) => (
-                                                    <button
-                                                        key={cls.classid}
-                                                        onClick={() => setSelectedClass(cls.classid)}
-                                                        className={`w-full text-left p-3 md:p-4 rounded-xl border-2 transition-all cursor-pointer ${selectedClass === cls.classid
-                                                            ? 'border-teal-500 bg-teal-50'
-                                                            : 'border-slate-200 hover:border-teal-300 hover:bg-slate-50'
-                                                            }`}
-                                                    >
-                                                        <div className="flex items-center justify-between gap-3">
-                                                            <div className="flex-1 min-w-0">
-                                                                <p className="font-semibold text-sm md:text-base text-slate-900 truncate">
-                                                                    {cls.classname}
-                                                                </p>
-                                                                <p className="text-xs md:text-sm text-slate-500 truncate">
-                                                                    {cls.teachername}
-                                                                </p>
-                                                            </div>
-                                                            {selectedClass === cls.classid && (
-                                                                <CheckCircle className="w-5 h-5 text-teal-600 flex-shrink-0" />
-                                                            )}
-                                                        </div>
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </>
-                                )}
-                            </div>
-
-                            {classes.length > 0 && filteredClasses.length > 0 && (
-                                <button
-                                    onClick={startScanning}
-                                    disabled={!selectedClass}
-                                    className="w-full px-4 md:px-6 py-3 md:py-4 bg-gradient-to-r from-teal-600 to-cyan-600 text-white text-sm md:text-base font-semibold rounded-xl hover:shadow-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                                >
-                                    <Camera className="w-4 h-4 md:w-5 md:h-5" />
-                                    Start Scanning
-                                </button>
-                            )}
-                        </div>
-                    ) : (
-                        <div className="space-y-4">
-                            {/* QR Reader */}
-                            <div className="w-full max-w-md mx-auto">
-                                <div className="relative aspect-square rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
-                                    <div id="qr-reader" className="absolute inset-0" />
-                                    
-                                    {/* ✅ LOADING OVERLAY while processing */}
-                                    {processing && !result && (
-                                        <div className="absolute inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-10">
-                                            <div className="bg-white rounded-2xl p-6 shadow-2xl">
-                                                <div className="w-12 h-12 border-4 border-teal-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-                                                <p className="text-sm font-semibold text-slate-900">Processing...</p>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* Success/Error Notification */}
-                            {result && (
-                                <div className="w-full max-w-md mx-auto animate-slideUp">
-                                    <div className={`
-                                        relative rounded-2xl p-4 shadow-2xl backdrop-blur-md border-2
-                                        ${result.success 
-                                            ? 'bg-emerald-500/95 border-emerald-400' 
-                                            : 'bg-rose-500/95 border-rose-400'
-                                        }
-                                    `}>
-                                        <div className="flex items-start gap-3">
-                                            <div className={`flex-shrink-0 ${result.success ? 'animate-bounceIn' : 'animate-shake'}`}>
-                                                {result.success ? (
-                                                    <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center">
-                                                        <CheckCircle className="w-6 h-6 text-emerald-600" strokeWidth={2.5} />
-                                                    </div>
-                                                ) : (
-                                                    <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center">
-                                                        <AlertCircle className="w-6 h-6 text-rose-600" strokeWidth={2.5} />
-                                                    </div>
-                                                )}
-                                            </div>
-                                            
-                                            <div className="flex-1 min-w-0 pt-0.5">
-                                                <p className="font-bold text-white text-base mb-1">
-                                                    {result.success ? 'Success!' : 'Error'}
-                                                </p>
-                                                <p className="text-sm text-white/90 leading-snug">
-                                                    {result.message}
-                                                </p>
-                                                
-                                                {/* 🔍 DEBUG: Show technical details for errors */}
-                                                {!result.success && (
-                                                    <div className="mt-2 pt-2 border-t border-white/20">
-                                                        <p className="text-xs text-white/70 font-mono">
-                                                            Debug Info - Screenshot this to send to developer
-                                                        </p>
-                                                    </div>
-                                                )}
-                                                
-                                                {result.success && (
-                                                    <div className="mt-3">
-                                                        <div className="w-full bg-white/30 rounded-full h-1 overflow-hidden">
-                                                            <div className="h-full bg-white rounded-full animate-progressBar" />
-                                                        </div>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-
-                            <style jsx global>{`
-                                #qr-reader video {
-                                    width: 100% !important;
-                                    height: 100% !important;
-                                    object-fit: cover !important;
-                                }
-                                #qr-reader__dashboard,
-                                #qr-reader__dashboard_section,
-                                #qr-reader__status_span,
-                                #qr-reader__header_message {
-                                    display: none !important;
-                                }
-                                #qr-reader__scan_region {
-                                    min-height: 100% !important;
-                                }
-                                
-                                @keyframes slideUp {
-                                    from {
-                                        transform: translateY(20px);
-                                        opacity: 0;
-                                    }
-                                    to {
-                                        transform: translateY(0);
-                                        opacity: 1;
-                                    }
-                                }
-                                
-                                @keyframes bounceIn {
-                                    0% { transform: scale(0); }
-                                    50% { transform: scale(1.2); }
-                                    100% { transform: scale(1); }
-                                }
-                                
-                                @keyframes shake {
-                                    0%, 100% { transform: translateX(0); }
-                                    25% { transform: translateX(-8px); }
-                                    75% { transform: translateX(8px); }
-                                }
-                                
-                                @keyframes progressBar {
-                                    from { width: 0%; }
-                                    to { width: 100%; }
-                                }
-                                
-                                .animate-slideUp {
-                                    animation: slideUp 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-                                }
-                                
-                                .animate-bounceIn {
-                                    animation: bounceIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
-                                }
-                                
-                                .animate-shake {
-                                    animation: shake 0.4s ease-in-out;
-                                }
-                                
-                                .animate-progressBar {
-                                    animation: progressBar 1.5s linear forwards;
-                                }
-                            `}</style>
-
-                            <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 md:p-4">
-                                <h4 className="font-semibold text-blue-900 text-xs md:text-sm mb-2">
-                                    📱 Scanning Instructions
-                                </h4>
-                                <ul className="text-xs md:text-sm text-blue-800 space-y-1 list-disc list-inside">
-                                    <li>Point your camera at the teacher&apos;s QR code</li>
-                                    <li>Make sure the QR code is clearly visible</li>
-                                    <li>Hold steady until the code is scanned</li>
-                                    <li>Your attendance will be marked automatically</li>
-                                </ul>
-                            </div>
-
-                            <button
-                                onClick={stopScanning}
-                                className="w-full px-4 md:px-6 py-3 md:py-4 bg-slate-600 text-white text-sm md:text-base font-semibold rounded-xl hover:bg-slate-700 transition-all cursor-pointer flex items-center justify-center gap-2"
-                            >
-                                <X className="w-4 h-4 md:w-5 md:h-5" />
-                                Cancel Scanning
-                            </button>
-                        </div>
-                    )}
-                </div>
-            </div>
-        </div>
-    );
-};
+  return <ModalLayer onClose={onClose} labelledBy="student-scanner-title"><div className="fixed inset-0 student-qr-overlay"><section className="student-qr-scanner lernova-modal-surface">
+    <header className="student-qr-mobile-brand"><div><Image src="/logo.png" width={33} height={33} alt="" /><span>Lernova<small>ATTENDSHEETS</small></span></div><button onClick={onClose} aria-label="Close QR scanner"><X size={23} /></button></header>
+    <div className="student-qr-scanner-inner"><header className="student-qr-title"><div><h1 id="student-scanner-title">Scan QR to mark your attendance</h1><p>Point your camera at the QR code displayed in class.</p></div><button className="student-qr-close" onClick={onClose} aria-label="Close QR scanner"><X size={20} /></button></header>
+      <div className="student-qr-columns"><section className="student-qr-camera-panel"><div className="student-qr-chosen"><div><small>STEP 2 OF 2 · SELECTED CLASS</small><strong>{selectedClass?.classname || 'Class no longer available'}</strong></div><button type="button" className="student-qr-button" disabled={working} onClick={async () => { await stopCamera(); setConfirmation(null); setError(''); setChoosingClass(true); }}>Change class</button></div>
+        <div className={`student-qr-viewfinder ${cameraOn ? "camera-on" : ""}`}><div id={scannerId} className="student-qr-reader" />{!cameraOn && <div className="student-qr-camera-empty"><QrCode size={51} strokeWidth={1.3} /><strong>{phase === "success" ? "Attendance recorded" : "Scan your classroom QR"}</strong><p>{phase === "success" ? "Your camera has been turned off." : "Ask your teacher to show the QR code for this class."}</p></div>}<div className="student-qr-corners" aria-hidden="true"><i /><i /><i /><i /></div>{cameraOn && <span className="student-qr-frame-hint">Position the QR code within the frame</span>}{working && <div className="student-qr-processing" role="status"><LoaderCircle size={30} /><span>{phase === "processing" ? "Verifying attendance…" : "Opening camera…"}</span></div>}</div>
+        {phase === "success" ? <div className="student-qr-camera-off"><CheckCircle2 size={18} /><span>Camera turned off after confirmation</span></div> : <div className="student-qr-camera-permission"><Camera size={23} /><div><strong>{cameraOn ? "Camera is on" : "Allow camera access"}</strong><p>{cameraOn ? "Hold the current QR code inside the frame." : "We need camera access to scan the class QR code."}</p></div>{cameraOn ? <button className="student-qr-button" disabled={working} onClick={() => void stopCamera()}>Stop camera</button> : <button className="student-qr-button" disabled={!selectedClass || working} onClick={() => void startCamera()}>{phase === "error" ? "Try camera again" : "Enable camera"}</button>}</div>}
+        {!classes.length && <p className="student-qr-no-classes">Join a class before scanning its attendance QR code.</p>}
+      </section>
+      {confirmation ? <section className="student-qr-confirmation" aria-live="polite"><span className="student-qr-success-symbol"><Check size={35} strokeWidth={3} /></span><h2>You’re marked present!</h2><p>Your attendance has been recorded for this session.</p><dl><div><dt>Class</dt><dd><BookOpen size={15} />{confirmation.confirmedClass}</dd></div><div><dt>Session</dt><dd>{confirmation.session_name || (confirmation.session_number ? `Session ${confirmation.session_number}` : "Attendance session")}{displayDate(confirmation.confirmedDate) && <small>{displayDate(confirmation.confirmedDate)}</small>}{confirmation.start_time && <small>{displayTime(confirmation.start_time)}{confirmation.end_time ? ` – ${displayTime(confirmation.end_time)}` : ""}</small>}</dd></div>{confirmation.marked_at && <div><dt>Marked at</dt><dd><Clock3 size={15} />{displayTime(confirmation.marked_at)}</dd></div>}<div><dt>Method</dt><dd>QR Scan</dd></div>{confirmation.device_name && <div><dt>Device</dt><dd><Smartphone size={15} />{confirmation.device_name}</dd></div>}</dl><div className="student-qr-confirmation-note"><ShieldCheck size={18} /><span>Your registered device was verified for this sign-in.</span></div><button className="student-qr-button primary" onClick={onClose}>Back to my attendance <ArrowRight size={16} /></button></section>
+        : <section className={`student-qr-instructions ${error ? "has-error" : ""}`} aria-live="polite">{error ? <><span className="student-qr-error-symbol"><AlertCircle size={30} /></span><h2>Attendance not confirmed</h2><p className="student-qr-error-message">{error}</p><div className="student-qr-help-note"><Info size={18} /><p>Use the latest QR displayed by your teacher. Codes rotate regularly and only work for the selected class.</p></div><button className="student-qr-button primary" onClick={() => void startCamera()} disabled={!selectedClass || working}>Scan again <QrCode size={16} /></button></> : <><span className="student-qr-guide-symbol"><QrCode size={30} /></span><h2>Ready when you are</h2><p>Your attendance is recorded after a valid classroom QR is verified.</p><ol><li><span>1</span><div><strong>Choose your class</strong><p>Select the class you are attending.</p></div></li><li><span>2</span><div><strong>Enable your camera</strong><p>Allow camera access when your browser asks.</p></div></li><li><span>3</span><div><strong>Scan the current code</strong><p>Hold your teacher’s QR code steady inside the frame.</p></div></li></ol>{selectedClass && <div className="student-qr-selected-class"><BookOpen size={21} /><div><strong>{selectedClass.classname}</strong>{selectedClass.teachername && <small>{selectedClass.teachername}</small>}</div></div>}<div className="student-qr-help-note"><CalendarDays size={18} /><p>Your attendance date and session come from the QR displayed by your teacher.</p></div></>}</section>}
+      </div>
+    </div>
+  </section></div></ModalLayer>;
+}
 
 export default StudentQRScanner;

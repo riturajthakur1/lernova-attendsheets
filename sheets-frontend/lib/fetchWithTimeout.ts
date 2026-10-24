@@ -68,9 +68,11 @@ export async function fetchWithRetry(
     ...fetchOptions
   } = options;
 
+  // Retrying a write after a lost response can duplicate a committed operation.
+  const retryLimit = ['GET', 'HEAD'].includes((fetchOptions.method || 'GET').toUpperCase()) ? maxRetries : 0;
   let lastError: Error | null = null;
 
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  for (let attempt = 0; attempt <= retryLimit; attempt++) {
     try {
       const response = await fetchWithTimeout(url, {
         ...fetchOptions,
@@ -108,7 +110,7 @@ export async function fetchWithRetry(
     }
 
     // Don't delay after last attempt
-    if (attempt < maxRetries) {
+    if (attempt < retryLimit) {
       // Exponential backoff: 1s, 2s, 4s, 8s (capped at maxDelay)
       const delay = Math.min(baseDelay * Math.pow(2, attempt), maxDelay);
       await new Promise(resolve => setTimeout(resolve, delay));

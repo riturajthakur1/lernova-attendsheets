@@ -1,44 +1,79 @@
 'use client';
+import { apiFetch, authorizationHeaders, currentAccessToken, API_URL } from '@/lib/api-client';
 
-import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { useAuth } from '@/lib/auth-context-email';
+
+
+
+import React, { Suspense, useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
+import Image from 'next/image';
+import '../components/workspace/classroom.css';
+import { useAuth, dashboardPath, authRequest } from '@/lib/auth-context-email';
 import { classService } from '@/lib/classService';
-import { Menu, User, Users, LayoutDashboard } from 'lucide-react';
+import { courseClassOptions, structureFor } from '@/lib/institution-structure';
+import type { WorkspaceData } from '@/types/workspace';
+import { Menu, Bell, ChevronRight } from 'lucide-react';
 import { Sidebar } from '../components/dashboard/Sidebar';
 import { EmptyState } from '../components/dashboard/EmptyState';
 import { AttendanceSheet } from '../components/dashboard/AttendanceSheet';
 import { AllClassesView } from '../components/dashboard/AllClassesView';
-import { SnapshotView } from '../components/dashboard/SnapshotView';
 import { ClassThresholdSettings } from '../components/dashboard/ClassThresholdSettings';
 import { SettingsModal } from '../components/dashboard/SettingsModal';
 import { ChangePasswordModal } from '../components/dashboard/ChangePasswordModal';
 import { AddColumnModal } from '../components/dashboard/AddColumnModal';
 import { DeleteClassModal } from '../components/dashboard/DeleteClassModal';
 import { ImportDataState } from '../components/dashboard/ImportDataState';
+import ModalLayer from '../components/ModalLayer';
 import { MonthYearSelector } from '../components/dashboard/MonthYearSelector';
 import { AttendanceThresholds, Student, CustomColumn, Class } from '@/types';
 import { QRAttendanceModal } from '../components/QRAttendanceModal';
 import { TeacherDeviceRequestsModal } from '../components/TeacherDeviceRequestsModal';
 
+const subscribeViewport = (callback: () => void) => { window.addEventListener('resize',callback); return () => window.removeEventListener('resize',callback); };
 export default function DashboardPage() {
+  const { user } = useAuth();
+  return <Suspense fallback={<div role="status" className="p-8 text-slate-600">Loading classroom…</div>}><TeacherClassroom key={user?.id || 'signed-out'} /></Suspense>;
+}
+function TeacherClassroom() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const routeQuery = searchParams.toString();
   const { user, logout, isAuthenticated, loading } = useAuth();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen,setMobileMenuOpen]=useState(false);
+  const smallViewport=useSyncExternalStore(subscribeViewport,()=>window.innerWidth<1024,()=>false);
   const [classes, setClasses] = useState<Class[]>([]);
+  const [classesLoaded, setClassesLoaded] = useState(false);
   const [activeClassId, setActiveClassId] = useState<number | null>(null);
   const [showAllClasses, setShowAllClasses] = useState(false);
-  const [showSnapshot, setShowSnapshot] = useState(true);
   const [showImportState, setShowImportState] = useState(false);
+  const [initialIntent, setInitialIntent] = useState('');
+  const [exportsAllowed, setExportsAllowed] = useState(!user?.institution_id);
+  const [workspaceContext, setWorkspaceContext] = useState<WorkspaceData | null>(null);
+  const [workspaceContextLoading, setWorkspaceContextLoading] = useState(true);
+  const [workspaceContextError, setWorkspaceContextError] = useState('');
+  const [creatingClass, setCreatingClass] = useState(false);
+  const workspaceRequest = useRef(0);
+  const createPending = useRef(false);
   const [currentMonth, setCurrentMonth] = useState(new Date().getMonth());
   const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
   const [rangeStartMonth, setRangeStartMonth] = useState(new Date().getMonth());
   const [rangeStartYear, setRangeStartYear] = useState(new Date().getFullYear());
   const [rangeEndMonth, setRangeEndMonth] = useState(new Date().getMonth());
   const [rangeEndYear, setRangeEndYear] = useState(new Date().getFullYear());
-  const [syncing, setSyncing] = useState(false);
+  const [syncing, setSyncing] = useState(true);
   const [syncError, setSyncError] = useState('');
+  const saveQueue = useRef(new Map<number, Promise<boolean>>());
+  const appliedRoute = useRef<string | null>(null);
+  const pendingRoute = useRef<string | null>(null);
+  const deletionPending = useRef(false);
+  const [showAddStudentModal, setShowAddStudentModal] = useState(false);
+  const [studentClassId, setStudentClassId] = useState<number | null>(null);
+  const [studentDraft, setStudentDraft] = useState({ name: '', rollNo: '', email: '' });
+  const [studentError, setStudentError] = useState('');
+  const [studentSaving, setStudentSaving] = useState(false);
   const [showQRModal, setShowQRModal] = useState(false);
   const [showDeviceRequestsModal, setShowDeviceRequestsModal] = useState(false);
   const [pendingDeviceRequests, setPendingDeviceRequests] = useState(0);
@@ -50,38 +85,37 @@ export default function DashboardPage() {
     const day = String(today.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
   };
-  const [defaultThresholds, setDefaultThresholds] = useState<AttendanceThresholds>({
-    excellent: 95,
-    good: 90,
-    moderate: 85,
-    atRisk: 85,
+  const [defaultThresholds] = useState<AttendanceThresholds>(() => {
+    const fallback = { excellent: 95, good: 90, moderate: 85, atRisk: 85 };
+    if (typeof window === 'undefined' || !user) return fallback;
+    try { const saved = localStorage.getItem(`default_thresholds_${user.id}`); return saved ? { ...fallback, ...JSON.parse(saved) } : fallback; } catch { return fallback; }
   });
 
-  const loadPendingDeviceRequests = async () => {
+  const replaceClassUrl = useCallback((classId: number | null) => {
+    const query = new URLSearchParams(window.location.search);
+    query.delete('intent');
+    if (classId === null) query.delete('class');
+    else query.set('class', String(classId));
+    const nextQuery = query.toString();
+    if (nextQuery === window.location.search.slice(1)) return;
+    pendingRoute.current = nextQuery;
+    router.replace(`/dashboard${nextQuery ? `?${nextQuery}` : ''}`, { scroll: false });
+  }, [router]);
+
+  const fetchPendingDeviceCount = useCallback(async () => {
     try {
-      // ✅ FIX: Check BOTH storages
-      const token = sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
-      if (!token) return; // Skip if no token
-      
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/teacher/device-requests`,
-        {
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        }
-      );
-  
-      if (response.ok) {
-        const data = (await response.json()) as { requests?: Array<{ status?: string }> };
-        const pending = (data.requests ?? []).filter(r => r.status === 'pending').length;
-        setPendingDeviceRequests(pending);
-      }
+      const data = await authRequest<{ devices?: Array<{ status?: string }> }>('/enterprise/workspace');
+      return (data.devices ?? []).filter(request => request.status === 'pending').length;
     } catch (error) {
       console.error('Error loading device request count:', error);
     }
-  };
+  }, []);
   
+  const loadPendingDeviceRequests = useCallback(async () => {
+    const count = await fetchPendingDeviceCount();
+    if (count !== undefined) setPendingDeviceRequests(count);
+  }, [fetchPendingDeviceCount]);
+
   const [showAddColumnModal, setShowAddColumnModal] = useState(false);
   const [showDeleteClassModal, setShowDeleteClassModal] = useState(false);
   const [showThresholdSettings, setShowThresholdSettings] = useState(false);
@@ -93,16 +127,16 @@ export default function DashboardPage() {
   const [newColumnType, setNewColumnType] = useState<'text' | 'number' | 'select'>('text');
   
   // Add this helper function in page.tsx
-  const refreshClassData = async (classId: number) => {
+  const refreshClassData = useCallback(async (classId: number) => {
     try {
-      const token = sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
+      const token = currentAccessToken();
       if (!token) return;
 
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/classes/${classId}`,
+      const response = await apiFetch(
+        `${API_URL}/classes/${classId}`,
         {
           headers: {
-            'Authorization': `Bearer ${token}`
+            ...authorizationHeaders(token)
           }
         }
       );
@@ -135,7 +169,7 @@ export default function DashboardPage() {
     } catch (error) {
       console.error('Failed to refresh class data:', error);
     }
-  };
+  }, []);
 
   const formatRangeLabel = (
     startMonth: number,
@@ -165,55 +199,21 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (user && isAuthenticated) {
-      loadPendingDeviceRequests();
-      
+      let active = true;
+      void fetchPendingDeviceCount().then(count => { if (active && count !== undefined) setPendingDeviceRequests(count); });
       // Refresh every 30 seconds
       const interval = setInterval(loadPendingDeviceRequests, 30000);
-      return () => clearInterval(interval);
+      return () => { active = false; clearInterval(interval); };
     }
-  }, [user, isAuthenticated]);
+  }, [user, isAuthenticated, fetchPendingDeviceCount, loadPendingDeviceRequests]);
 
 
-  // Redirect if not authenticated
+  // The verified server identity determines which workspace can be opened.
   useEffect(() => {
-    if (!loading && !isAuthenticated) {
-      router.push('/auth');
-    }
-  }, [isAuthenticated, loading, router]);
-
-  // Prevent back navigation
-  useEffect(() => {
-    if (isAuthenticated && typeof window !== 'undefined') {
-      window.history.pushState(null, '', window.location.href);
-
-      const handlePopState = () => {
-        window.history.pushState(null, '', window.location.href);
-      };
-
-      window.addEventListener('popstate', handlePopState);
-
-      return () => {
-        window.removeEventListener('popstate', handlePopState);
-      };
-    }
-  }, [isAuthenticated]);
-
-  // Load classes from backend on mount
-  useEffect(() => {
-    if (user && isAuthenticated) {
-      loadClassesFromBackend();
-    }
-  }, [user, isAuthenticated]);
-
-  // Load thresholds from localStorage
-  useEffect(() => {
-    if (user) {
-      const savedThresholds = localStorage.getItem(`default_thresholds_${user.id}`);
-      if (savedThresholds) {
-        setDefaultThresholds(JSON.parse(savedThresholds));
-      }
-    }
-  }, [user]);
+    if (loading) return;
+    if (!isAuthenticated) router.replace('/auth');
+    else if (user?.role !== 'teacher') router.replace(dashboardPath(user?.role));
+  }, [isAuthenticated, loading, user?.role, router]);
 
   // Save thresholds to localStorage
   useEffect(() => {
@@ -240,84 +240,118 @@ export default function DashboardPage() {
   };
 }, [activeClassId, refreshClassData]);
 
-  // Load classes from backend
-  const loadClassesFromBackend = async () => {
+  const loadWorkspaceContext = useCallback(async () => {
+    const request = ++workspaceRequest.current;
+    setWorkspaceContextLoading(true);
+    setWorkspaceContextError('');
     try {
-      setSyncing(true);
-      setSyncError('');
-
-      const backendClasses = await classService.loadClasses();
-      const normalizedBackendClasses = backendClasses.map((cls) => ({
-        ...cls,
-        sorting_mode: cls.sorting_mode ?? (cls.enrollment_mode === 'import_data' ? 'file_order' : 'ascending'),
-      }));
-
-      if (normalizedBackendClasses.length > 0) {
-        setClasses(normalizedBackendClasses);
-        setShowSnapshot(true);
-      } else {
-        // Try loading from localStorage as fallback
-        const localClasses = localStorage.getItem(`classes_${user?.id}`);
-        if (localClasses) {
-          const parsed: Class[] = JSON.parse(localClasses);
-          setClasses(parsed);
-
-          // Sync local classes to backend
-          if (parsed.length > 0) {
-            await syncToBackend(parsed);
-          }
-        }
-      }
+      const value = await authRequest<WorkspaceData>('/enterprise/workspace');
+      if (request !== workspaceRequest.current) return;
+      setWorkspaceContext(value);
+      setExportsAllowed(value.settings?.allow_teacher_exports !== false);
     } catch (error) {
+      if (request !== workspaceRequest.current) return;
+      setWorkspaceContextError(error instanceof Error ? error.message : 'Unable to load your institution structure.');
+    } finally {
+      if (request === workspaceRequest.current) setWorkspaceContextLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated || user?.role !== 'teacher') return;
+    let active = true;
+    const requests = workspaceRequest;
+    queueMicrotask(() => { if (active) void loadWorkspaceContext(); });
+    return () => { active = false; requests.current++; };
+  }, [isAuthenticated, user?.id, user?.role, showImportState, loadWorkspaceContext]);
+
+  // Fetch on identity change; setters run only after the external request resolves.
+  useEffect(() => {
+    if (!isAuthenticated || user?.role !== 'teacher') return;
+    let active = true;
+    void classService.getAllClasses().then(backendClasses => {
+      if (!active) return;
+      const normalized = backendClasses.map(cls => ({ ...cls, sorting_mode: cls.sorting_mode ?? (cls.enrollment_mode === 'import_data' ? 'file_order' as const : 'ascending' as const) }));
+      setClasses(normalized);
+    }).catch(error => {
+      if (!active) return;
       console.error('Error loading classes:', error);
       setSyncError('Failed to sync with server. Working offline.');
+      try { const saved = localStorage.getItem(`classes_${user.id}`); if (saved) setClasses(JSON.parse(saved)); } catch { setSyncError('Unable to load saved classes. Reconnect and refresh.'); }
+    }).finally(() => { if (active) { setClassesLoaded(true); setSyncing(false); } });
+    return () => { active = false; };
+  }, [user?.id, user?.role, isAuthenticated]);
 
-      // Load from localStorage as fallback
-      const localClasses = localStorage.getItem(`classes_${user?.id}`);
-      if (localClasses) {
-        const parsed: Class[] = JSON.parse(localClasses);
-        setClasses(parsed);
+  // The URL is the classroom selection, including browser back/forward navigation.
+  useEffect(() => {
+    if (!classesLoaded) return;
+    let cancelled = false;
+    // Apply the completed navigation together; ignore superseded URL changes.
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (pendingRoute.current === routeQuery) {
+        appliedRoute.current = routeQuery;
+        pendingRoute.current = null;
+        const selected = new URLSearchParams(routeQuery).get('class');
+        setActiveClassId(classes.find(row => String(row.id) === selected)?.id ?? null);
+        return;
       }
-    } finally {
-      setSyncing(false);
-    }
-  };
-  
-  // Sync classes to backend
-  const syncToBackend = async (classesToSync: Class[]) => {
-    if (!user) return;
-
-    try {
-      await classService.syncClasses(classesToSync);
-      console.log('Classes synced successfully');
-    } catch (error) {
-      console.error('Error syncing classes:', error);
-      setSyncError('Failed to sync some changes');
-    }
-  };
+      if (appliedRoute.current === routeQuery) return;
+      appliedRoute.current = routeQuery;
+      const query = new URLSearchParams(routeQuery);
+      const intent = query.get('intent') || '';
+      const requestedClass = classes.find(row => String(row.id) === query.get('class'));
+      setShowAllClasses(false);
+      setInitialIntent('');
+      setShowQRModal(false);
+      if (intent === 'create' && !user?.institution_id) {
+        setActiveClassId(requestedClass?.id ?? null);
+        setShowImportState(true);
+        return;
+      }
+      const selected = intent === 'qr'
+        ? (requestedClass?.enrollment_mode === 'enrollment_via_id' ? requestedClass : classes.find(row => row.enrollment_mode === 'enrollment_via_id'))
+        : requestedClass || classes[0];
+      if (selected) {
+        setActiveClassId(selected.id);
+        setShowImportState(false);
+        if (intent === 'qr') setShowQRModal(true);
+        if (intent === 'import') setInitialIntent('import');
+        replaceClassUrl(selected.id);
+      } else {
+        setActiveClassId(null);
+        setShowImportState(intent === 'import' || intent === 'qr');
+        // Keep the intent until the new class form has chosen its entry method.
+        if (intent !== 'import' && intent !== 'qr') replaceClassUrl(null);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [classesLoaded, classes, routeQuery, replaceClassUrl, user?.institution_id]);
 
   // Save class to backend and localStorage
-  const saveClass = async (updatedClass: Class) => {
-    const updatedClasses = classes.map(c =>
-      c.id === updatedClass.id ? updatedClass : c
-    );
-
-    setClasses(updatedClasses);
-
-    // Save to localStorage immediately
-    if (user) {
-      localStorage.setItem(`classes_${user.id}`, JSON.stringify(updatedClasses));
-    }
-
-    // Sync to backend asynchronously (don't block UI)
-    try {
-      await classService.updateClass(String(updatedClass.id), updatedClass);
-      setSyncError(''); // Clear any previous errors
-    } catch (error) {
-      console.error('Error saving class to backend:', error);
-      // Don't show error to user, data is saved locally
-      // Backend will sync when connection is restored
-    }
+  const saveClass = (updatedClass: Class): Promise<boolean> => {
+    setSyncing(true);
+    const previous = saveQueue.current.get(updatedClass.id) || Promise.resolve(true);
+    const operation = previous.then(async () => {
+      try {
+        const saved = await classService.updateClass(String(updatedClass.id), updatedClass);
+        setClasses(current => {
+          const next = current.map(row => row.id === saved.id && row === updatedClass ? saved : row);
+          if (user) localStorage.setItem(`classes_${user.id}`, JSON.stringify(next));
+          return next;
+        });
+        setSyncError('');
+        return true;
+      } catch (error) {
+        setSyncError(error instanceof Error ? error.message : 'Your changes could not be saved. Please try again.');
+        return false;
+      }
+    });
+    saveQueue.current.set(updatedClass.id, operation);
+    return operation.finally(() => {
+      if (saveQueue.current.get(updatedClass.id) === operation) saveQueue.current.delete(updatedClass.id);
+      setSyncing(saveQueue.current.size > 0);
+    });
   };
 
   const handleLogout = async () => {
@@ -354,30 +388,34 @@ export default function DashboardPage() {
     setShowThresholdSettings(true);
   };
 
+  const creationPlacements = workspaceContext ? courseClassOptions(workspaceContext).filter(option => option.department_id === workspaceContext.user.department_id) : [];
+
   const handleAddClass = async (newClass: Class) => {
-    console.log('ðŸ†• Creating new class:', newClass);
-
-    const updatedClasses = [...classes, newClass];
-    setClasses(updatedClasses);
-    setActiveClassId(newClass.id);
-    setShowSnapshot(false);
-    setShowImportState(false);
-
-    // Save to localStorage immediately
-    if (user) {
-      localStorage.setItem(`classes_${user.id}`, JSON.stringify(updatedClasses));
-      console.log('ðŸ’¾ Saved to localStorage');
+    if (user?.institution_id) { setSyncError('Your institution administrator creates and assigns classes.'); return; }
+    if (createPending.current) return;
+    if (workspaceContextLoading || workspaceContextError || !workspaceContext) {
+      setSyncError('Load your institution structure before creating this class.');
+      return;
     }
-
-    // CREATE new class on backend
+    if (structureFor(workspaceContext)?.requires_batch && !creationPlacements.some(option => option.value === newClass.academic_unit_id)) {
+      setSyncError('Choose an unassigned course, subject or module in your teaching area before creating this class.');
+      return;
+    }
+    createPending.current = true;
+    setCreatingClass(true);
+    setSyncing(true);
     try {
-      const result = await classService.createClass(newClass);
-      console.log('âœ… Backend response:', result);
-      setSyncError('');
+      const saved = await classService.createClass(newClass);
+      setClasses(current => {
+        const next = [...current, saved];
+        if (user) localStorage.setItem(`classes_${user.id}`, JSON.stringify(next));
+        return next;
+      });
+      setActiveClassId(saved.id); setShowAllClasses(false); setShowImportState(false); setInitialIntent(''); setSyncError('');
+      replaceClassUrl(saved.id);
     } catch (error) {
-      console.error('âŒ Backend error:', error);
-      setSyncError('Failed to sync new class');
-    }
+      setSyncError(error instanceof Error ? error.message : 'Class could not be created. Please try again.');
+    } finally { createPending.current = false; setCreatingClass(false); setSyncing(false); }
   };
 
   const handleDeleteClass = (classId: number, e: React.MouseEvent) => {
@@ -389,45 +427,53 @@ export default function DashboardPage() {
     }
   };
 
-  const confirmDeleteClass = async () => {
-    if (!classToDelete) return;
-
-    const updatedClasses = classes.filter(c => c.id !== classToDelete.id);
-    setClasses(updatedClasses);
-
-    // âœ… Update localStorage immediately
-    if (user) {
-      localStorage.setItem(`classes_${user.id}`, JSON.stringify(updatedClasses));
-    }
-
-    if (activeClassId === classToDelete.id) {
-      if (updatedClasses.length > 0) {
-        setShowSnapshot(true);
-        setActiveClassId(null);
-      } else {
-        setActiveClassId(null);
-        setShowSnapshot(false);
-      }
-    }
-
-    // Delete from backend
+  const deleteClassOnServer = async (classId: number): Promise<boolean> => {
+    if (deletionPending.current) return false;
+    deletionPending.current = true;
+    setSyncing(true);
     try {
-      await classService.deleteClass(String(classToDelete.id));
-      setSyncError(''); // âœ… Clear any previous errors
+      // Finish any queued save before deleting the same class.
+      await saveQueue.current.get(classId);
+      const deleted = await classService.deleteClass(String(classId));
+      if (!deleted) throw new Error('The server did not delete this class. Please try again.');
+      setClasses(current => {
+        const next = current.filter(row => row.id !== classId);
+        if (user) localStorage.setItem(`classes_${user.id}`, JSON.stringify(next));
+        return next;
+      });
+      const selectedInUrl = new URLSearchParams(window.location.search).get('class');
+      if (selectedInUrl === String(classId) || (!selectedInUrl && activeClassId === classId)) {
+        const nextClass = classes.find(row => row.id !== classId);
+        setActiveClassId(nextClass?.id ?? null);
+        setShowAllClasses(false);
+        replaceClassUrl(nextClass?.id ?? null);
+      }
+      setSyncError('');
+      return true;
     } catch (error) {
-      console.error('Error deleting class:', error);
-      setSyncError('Failed to sync deletion');
+      setSyncError(error instanceof Error ? error.message : 'Class could not be deleted. Please try again.');
+      return false;
+    } finally {
+      deletionPending.current = false;
+      setSyncing(saveQueue.current.size > 0);
     }
+  };
 
+  const confirmDeleteClass = async () => {
+    if (!classToDelete || deletionPending.current) return;
+    await deleteClassOnServer(classToDelete.id);
+    // Return to the retained class and its visible error if the request fails.
     setShowDeleteClassModal(false);
     setClassToDelete(null);
   };
 
 
   const handleClassSelect = (id: number) => {
+    setInitialIntent('');
     setActiveClassId(id);
     setShowAllClasses(false);
-    setShowSnapshot(false);
+    setShowImportState(false);
+    replaceClassUrl(id);
     // When entering a class view, switch back to single-month mode.
     setRangeStartMonth(currentMonth);
     setRangeStartYear(currentYear);
@@ -448,32 +494,57 @@ export default function DashboardPage() {
   };
 
   const handleAddStudent = () => {
-    if (!activeClassId) return;
+    if (activeClassId === null || syncing) return;
+    setStudentClassId(activeClassId);
+    setStudentDraft({ name: '', rollNo: '', email: '' });
+    setStudentError('');
+    setShowAddStudentModal(true);
+  };
 
-    const newStudent: Student = {
-      id: Date.now(),
-      rollNo: '',
-      name: '',
-      attendance: {}
-    };
-
-    const updatedClasses = classes.map(cls =>
-      cls.id === activeClassId
-        ? { ...cls, students: [...cls.students, newStudent] }
-        : cls
-    );
-
-    setClasses(updatedClasses);
-
-    // Sync to backend
-    const updatedClass = updatedClasses.find(c => c.id === activeClassId);
-    if (updatedClass) {
-      saveClass(updatedClass);
+  const submitNewStudent = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (studentSaving) return;
+    const target = classes.find(row => row.id === studentClassId);
+    const name = studentDraft.name.trim();
+    const rollNo = studentDraft.rollNo.trim();
+    const email = studentDraft.email.trim();
+    if (!target || !name || name.length > 160) {
+      setStudentError('Enter a student name between 1 and 160 characters.');
+      return;
+    }
+    if (rollNo && target.students.some(student => String(student.rollNo || '').trim().toLowerCase() === rollNo.toLowerCase())) {
+      setStudentError('A student with this roll number is already in this class.');
+      return;
+    }
+    const student: Student = { id: Date.now(), name, rollNo, attendance: {}, ...(email ? { email } : {}) };
+    while (target.students.some(row => row.id === student.id)) student.id += 1;
+    const updatedClass = { ...target, students: [...target.students, student] };
+    setStudentSaving(true);
+    setSyncing(true);
+    setStudentError('');
+    try {
+      await saveQueue.current.get(target.id);
+      const saved = await classService.updateClass(String(target.id), updatedClass);
+      setClasses(current => {
+        const next = current.map(row => row.id === saved.id ? saved : row);
+        if (user) localStorage.setItem(`classes_${user.id}`, JSON.stringify(next));
+        return next;
+      });
+      setSyncError('');
+      setShowAddStudentModal(false);
+    } catch (error) {
+      setStudentError(error instanceof Error ? error.message : 'Student could not be added. Please try again.');
+    } finally {
+      setStudentSaving(false);
+      setSyncing(saveQueue.current.size > 0);
     }
   };
 
   const handleUpdateStudent = (studentId: number, field: string, value: unknown) => {
     if (!activeClassId) return;
+    // Name drafts stay in the field until committed; never queue an invalid roster.
+    if (field === 'name' && (typeof value !== 'string' || !value.trim() || value.trim().length > 160)) return;
+    const committedValue = field === 'name' && typeof value === 'string' ? value.trim() : value;
 
     const updatedClasses = classes.map(cls =>
       cls.id === activeClassId
@@ -481,7 +552,7 @@ export default function DashboardPage() {
           ...cls,
           students: cls.students.map(student =>
             student.id === studentId
-              ? { ...student, [field]: value }
+              ? { ...student, [field]: committedValue }
               : student
           )
         }
@@ -518,6 +589,9 @@ export default function DashboardPage() {
     if (!activeClassId) return;
 
     const dateKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const dayRecord = classes.find(row => row.id === activeClassId)?.students.find(row => row.id === studentId)?.attendance[dateKey];
+    // Multi-session days are edited through the session drawer, never flattened.
+    if (dayRecord && typeof dayRecord === 'object' && 'sessions' in dayRecord && Array.isArray(dayRecord.sessions)) return;
 
     const updatedClasses = classes.map(cls =>
       cls.id === activeClassId
@@ -668,8 +742,9 @@ export default function DashboardPage() {
           ...cls,
           customColumns: cls.customColumns.filter(col => col.id !== columnId),
           students: cls.students.map(student => {
-            const { [columnId]: _, ...rest } = student;
-            return rest as Student;
+            const updated = { ...student };
+            delete updated[columnId];
+            return updated;
           })
         }
         : cls
@@ -694,43 +769,89 @@ export default function DashboardPage() {
     );
   }
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated || user?.role !== 'teacher') {
     return null;
   }
 
   const activeClass = classes.find(c => c.id === activeClassId);
 
   return (
-    <div className="min-h-screen h-screen bg-linear-to-br from-emerald-50 via-teal-50 to-cyan-50 flex flex-col overflow-hidden">
-      {/* Header */}
-      <header className="bg-white border-b border-emerald-200/60 shadow-sm shrink-0">
-        <div className="px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <button
-              data-mobile-menu
-              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-              className="p-2 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
-            >
-              <Menu className="w-5 h-5 text-slate-600" />
-            </button>
-            <div className="flex items-center gap-2">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center shadow-md">
-                <img src="/logo.png" alt="Lernova Attendsheets Logo" className="w-10 h-10" />
-              </div>
-              <div className="hidden md:block">
-                <h1 className="text-xl font-bold text-emerald-900">Lernova Attendsheets</h1>
-                {syncing && (
-                  <p className="text-xs text-blue-600">Syncing...</p>
-                )}
-                {syncError && (
-                  <p className="text-xs text-amber-600">{syncError}</p>
-                )}
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-4">
-            {!showImportState && classes.length > 0 && (
-              <MonthYearSelector
+    <div className={`lernova-classroom min-h-screen h-screen flex flex-col overflow-hidden ${sidebarCollapsed ? 'navigation-collapsed' : ''}`}>
+      <header className="classroom-topbar">
+        <button data-mobile-menu onClick={() => smallViewport?setMobileMenuOpen(!mobileMenuOpen):setSidebarCollapsed(!sidebarCollapsed)} aria-label="Toggle classroom navigation"><Menu size={20}/></button>
+        <Link href="/dashboard/overview" className="classroom-mobile-brand"><Image src="/logo.png" alt="" width={31} height={31}/><span><strong>Lernova</strong><small>ATTENDSHEETS</small></span></Link>
+        <div className="classroom-breadcrumb"><Link href="/dashboard/classes">Classes</Link><ChevronRight size={13}/><span>{activeClass?.name || (showImportState ? 'Create class' : 'My classes')}</span>{activeClass&&<><ChevronRight size={13}/><strong>Attendance</strong></>}</div>
+        <div className="classroom-topbar-actions"><Link href="/dashboard/overview">Workspace</Link><span className="classroom-year">{new Date(currentYear,currentMonth).toLocaleDateString('en-GB',{month:'long',year:'numeric'})}</span><Link href="/dashboard/devices" aria-label="Device requests"><Bell size={18}/>{pendingDeviceRequests>0&&<i/>}</Link></div>
+      </header>
+
+      {/* Main Content */}
+      <div className="classroom-layout flex-1 flex overflow-hidden min-h-0">
+        <Sidebar
+          canManageClasses={!user?.institution_id}
+          collapsed={smallViewport ? !mobileMenuOpen : sidebarCollapsed}
+          classes={classes}
+          activeClassId={activeClassId}
+          onClassSelect={handleClassSelect}
+          onAddClass={() => setShowImportState(true)}
+          onDeleteClass={handleDeleteClass}
+          onViewAllClasses={() => {
+            setShowAllClasses(true);
+            setShowImportState(false);
+          }}
+          onViewSnapshot={() => router.push('/dashboard/overview')}
+          onOpenSettings={handleOpenSettings}
+          onLogout={handleLogout}
+          onUpdateClassName={handleUpdateClassName}
+          onOpenDeviceRequests={() => setShowDeviceRequestsModal(true)}
+          pendingDeviceRequests={pendingDeviceRequests}
+        />
+
+        <main className="classroom-main flex-1 overflow-y-auto">
+          {syncError&&<div className="classroom-error" role="alert">{syncError}<button onClick={()=>setSyncError('')} aria-label="Dismiss error">×</button></div>}
+          {!showImportState && !showAllClasses && activeClass && (activeClass.academic_path_label || activeClass.batch_name || workspaceContext?.structure?.requires_batch) && <p className="mb-4 break-words text-xs leading-relaxed text-slate-600"><span className="font-semibold text-emerald-800">Batch / curriculum</span> · {activeClass.academic_path_label || activeClass.batch_name || 'Batch not assigned'}</p>}
+          {!classesLoaded ? <div role="status" className="p-8 text-slate-600">Loading classroom…</div> : showImportState && !user?.institution_id ? (
+            <ImportDataState
+              initialMode={initialIntent==='new-import'?'import_data':typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('intent')==='qr'?'enrollment_via_id':typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('intent')==='import'?'import_data':undefined}
+              onImport={handleAddClass}
+              onCancel={() => {
+                setShowImportState(false);
+                const selected = classes.find(row => row.id === activeClassId) || classes[0];
+                if (selected) handleClassSelect(selected.id);
+                else replaceClassUrl(null);
+              }}
+              defaultThresholds={defaultThresholds}
+              academicContext={workspaceContext ? { required: structureFor(workspaceContext)?.requires_batch ?? false, teaching: true, options: creationPlacements } : undefined}
+              workspaceLoading={workspaceContextLoading}
+              workspaceError={workspaceContextError}
+              onRetryWorkspace={() => void loadWorkspaceContext()}
+              creating={creatingClass}
+            />
+          ) : !activeClass && classes.length === 0 ? (
+            user?.institution_id ? <div className="p-8 text-slate-600">Your administrator will assign your course classes here.</div> : <EmptyState onCreateClass={() => setShowImportState(true)} onImportRoster={()=>{setInitialIntent('new-import');setShowImportState(true);}} />
+          ) : showAllClasses ? (
+            <AllClassesView
+              canManageClasses={!user?.institution_id}
+              classes={classes}
+              onBack={() => setShowAllClasses(false)}
+              onClassSelect={handleClassSelect}
+              onDeleteClass={classId => { void deleteClassOnServer(classId); }}
+              rangeStartMonth={rangeStartMonth}
+              rangeStartYear={rangeStartYear}
+              rangeEndMonth={rangeEndMonth}
+              rangeEndYear={rangeEndYear}
+              rangeLabel={rangeLabel}
+              defaultThresholds={defaultThresholds}
+            />
+          ) : activeClass ? (
+            <AttendanceSheet
+              key={`${activeClass.id}:${currentMonth}:${currentYear}`}
+              activeClass={activeClass}
+              exportsAllowed={exportsAllowed}
+              startImport={initialIntent==='import'}
+              classOptions={classes}
+              onClassSelect={handleClassSelect}
+              canManageClass={!user?.institution_id}
+              periodSelector={<>              <MonthYearSelector
                 currentMonth={currentMonth}
                 currentYear={currentYear}
                 startMonth={rangeStartMonth}
@@ -756,132 +877,11 @@ export default function DashboardPage() {
                   setCurrentMonth(endMonth);
                   setCurrentYear(endYear);
                 }}
-              />
-            )}
-
-            {classes.length > 0 && !showSnapshot && !showImportState && (
-              <button
-                onClick={() => {
-                  setShowSnapshot(true);
-                  setShowAllClasses(false);
-                  setActiveClassId(null);
-                }}
-                className="flex items-center gap-2 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg transition-colors font-medium text-sm cursor-pointer"
-              >
-                <LayoutDashboard className="w-5 h-5" />
-                <span className="hidden sm:inline">Dashboard</span>
-              </button>
-            )}
-
-            <div className="hidden md:flex items-center gap-3 border-l border-emerald-200 pl-4">
-              <div className="flex items-center gap-2">
-                <div className="w-10 h-10 bg-gradient-to-br from-emerald-500 to-teal-600 rounded-lg flex items-center justify-center">
-                  <User className="w-5 h-5 text-white" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-slate-900">{user?.name}</p>
-                  <p className="text-xs text-slate-600">{user?.email}</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <div className="flex-1 flex overflow-hidden min-h-0">
-        <Sidebar
-          collapsed={sidebarCollapsed}
-          classes={classes}
-          activeClassId={activeClassId}
-          onClassSelect={handleClassSelect}
-          onAddClass={() => setShowImportState(true)}
-          onDeleteClass={handleDeleteClass}
-          onViewAllClasses={() => {
-            setShowAllClasses(true);
-            setShowSnapshot(false);
-            setShowImportState(false);
-          }}
-          onViewSnapshot={() => {
-            setShowSnapshot(true);
-            setShowAllClasses(false);
-            setShowImportState(false);
-            setActiveClassId(null);
-          }}
-          onOpenSettings={handleOpenSettings}
-          onLogout={handleLogout}
-          onUpdateClassName={handleUpdateClassName}
-          onOpenDeviceRequests={() => setShowDeviceRequestsModal(true)}
-          pendingDeviceRequests={pendingDeviceRequests}
-        />
-
-        <main className="flex-1 overflow-y-auto p-6">
-          {showImportState ? (
-            <ImportDataState
-              onImport={handleAddClass}
-              onCancel={() => setShowImportState(false)}
-              defaultThresholds={defaultThresholds}
-            />
-          ) : !activeClass && classes.length === 0 ? (
-            <EmptyState onCreateClass={() => setShowImportState(true)} />
-          ) : showSnapshot ? (
-            <SnapshotView
-              classes={classes}
-              rangeStartMonth={rangeStartMonth}
-              rangeStartYear={rangeStartYear}
-              rangeEndMonth={rangeEndMonth}
-              rangeEndYear={rangeEndYear}
-              rangeLabel={rangeLabel}
-              onClassSelect={handleClassSelect}
-              defaultThresholds={defaultThresholds}
-              onOpenClassSettings={handleOpenClassSettings}
-            />
-          ) : showAllClasses ? (
-            <AllClassesView
-              classes={classes}
-              onBack={() => setShowAllClasses(false)}
-              onClassSelect={handleClassSelect}
-              onDeleteClass={async (classId) => {
-                // Delete the class directly
-                const classToRemove = classes.find(c => c.id === classId);
-                if (!classToRemove) return;
-
-                const updatedClasses = classes.filter(c => c.id !== classId);
-                setClasses(updatedClasses);
-
-                // Update localStorage immediately
-                if (user) {
-                  localStorage.setItem(`classes_${user.id}`, JSON.stringify(updatedClasses));
-                }
-
-                // If it was the active class, reset view
-                if (activeClassId === classId) {
-                  if (updatedClasses.length > 0) {
-                    setShowSnapshot(true);
-                    setShowAllClasses(false);
-                  }
-                  setActiveClassId(null);
-                }
-
-                // Delete from backend
-                try {
-                  await classService.deleteClass(String(classId));
-                  setSyncError('');
-                } catch (error) {
-                  console.error('Error deleting class:', error);
-                  setSyncError('Failed to sync deletion');
-                }
-              }}
-              rangeStartMonth={rangeStartMonth}
-              rangeStartYear={rangeStartYear}
-              rangeEndMonth={rangeEndMonth}
-              rangeEndYear={rangeEndYear}
-              rangeLabel={rangeLabel}
-              defaultThresholds={defaultThresholds}
-            />
-          ) : activeClass ? (
-            <AttendanceSheet
-              activeClass={activeClass}
+              /></>}
+              saving={syncing}
+              saveError={syncError}
+              onPersistClass={saveClass}
+              onSave={() => saveClass(activeClass)}
               currentMonth={currentMonth}
               currentYear={currentYear}
               onAddStudent={handleAddStudent}
@@ -923,6 +923,17 @@ export default function DashboardPage() {
       </div>
 
       {/* Modals */}
+      {showAddStudentModal && <ModalLayer onClose={()=>setShowAddStudentModal(false)} closeDisabled={studentSaving} labelledBy="add-student-title"><div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4">
+        <form onSubmit={submitNewStudent} className="lernova-modal-surface w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
+          <h2 id="add-student-title" className="text-xl font-semibold text-slate-900">Add student</h2>
+          <p className="mt-1 mb-5 text-sm text-slate-500">Add a student to {classes.find(row => row.id === studentClassId)?.name}.</p>
+          {studentError && <p role="alert" className="mb-4 rounded-md bg-rose-50 p-3 text-sm text-rose-700">{studentError}</p>}
+          <label className="mb-4 block text-sm text-slate-700">Student name <span aria-hidden="true">*</span><input required autoFocus maxLength={160} value={studentDraft.name} disabled={studentSaving} onChange={event => setStudentDraft({ ...studentDraft, name: event.target.value })} className="mt-2 w-full rounded-md border border-slate-200 px-3 py-2" autoComplete="off" /></label>
+          <label className="mb-4 block text-sm text-slate-700">Roll / admission number <span className="text-slate-400">(optional)</span><input maxLength={80} value={studentDraft.rollNo} disabled={studentSaving} onChange={event => setStudentDraft({ ...studentDraft, rollNo: event.target.value })} className="mt-2 w-full rounded-md border border-slate-200 px-3 py-2" autoComplete="off" /></label>
+          <label className="mb-6 block text-sm text-slate-700">Email address <span className="text-slate-400">(optional)</span><input type="email" maxLength={254} value={studentDraft.email} disabled={studentSaving} onChange={event => setStudentDraft({ ...studentDraft, email: event.target.value })} className="mt-2 w-full rounded-md border border-slate-200 px-3 py-2" autoComplete="off" /></label>
+          <div className="flex justify-end gap-3"><button type="button" disabled={studentSaving} onClick={() => setShowAddStudentModal(false)} className="rounded-md border border-slate-200 px-4 py-2 text-sm text-slate-600">Cancel</button><button type="submit" disabled={studentSaving || !studentDraft.name.trim()} className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{studentSaving ? 'Adding…' : 'Add student'}</button></div>
+        </form>
+      </div></ModalLayer>}
       <AddColumnModal
             isOpen={showAddColumnModal}
             columnLabel={newColumnLabel}
@@ -952,6 +963,8 @@ export default function DashboardPage() {
 
       {showQRModal && activeClass && (
         <QRAttendanceModal
+          students={activeClass.students}
+          exportsAllowed={exportsAllowed}
           classId={activeClass.id}
           className={activeClass.name}
           totalStudents={activeClass.students.length}

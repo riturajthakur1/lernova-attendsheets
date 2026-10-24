@@ -1,5 +1,6 @@
 'use client';
 
+import ModalLayer from '../ModalLayer';
 import React, { useState } from 'react';
 import { Settings, X, Save, RotateCcw, Copy, AlertCircle } from 'lucide-react';
 
@@ -24,7 +25,9 @@ interface ClassThresholdSettingsProps {
   onSave: (thresholds: AttendanceThresholds, applyToClassIds: number[]) => void;
 }
 
-export const ClassThresholdSettings: React.FC<ClassThresholdSettingsProps> = ({
+export const ClassThresholdSettings: React.FC<ClassThresholdSettingsProps> = (props) => props.isOpen ? <ThresholdSettingsForm key={`${props.currentClass.id}:${JSON.stringify(props.thresholds)}`} {...props} /> : null;
+
+const ThresholdSettingsForm: React.FC<ClassThresholdSettingsProps> = ({
   isOpen,
   currentClass,
   allClasses,
@@ -42,14 +45,6 @@ export const ClassThresholdSettings: React.FC<ClassThresholdSettingsProps> = ({
     moderate: 85.000,
     atRisk: 85.000,
   };
-
-  React.useEffect(() => {
-    if (isOpen) {
-      setLocalThresholds(thresholds);
-      setSelectedClasses([currentClass.id]);
-      setError('');
-    }
-  }, [isOpen, thresholds, currentClass.id]);
 
   const handleChange = (key: keyof AttendanceThresholds, value: string) => {
     if (value === '') {
@@ -125,8 +120,9 @@ export const ClassThresholdSettings: React.FC<ClassThresholdSettingsProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-2 sm:p-4">
-      <div className="bg-white rounded-lg sm:rounded-2xl shadow-2xl w-full max-w-[98vw] sm:max-w-3xl overflow-hidden max-h-[92vh] sm:max-h-[90vh] flex flex-col">
+    <ModalLayer onClose={onClose} label="Attendance thresholds">
+    <div className="classroom-threshold-overlay fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-2 sm:p-4">
+      <div className="lernova-modal-surface classroom-threshold-dialog bg-white rounded-lg sm:rounded-2xl shadow-2xl w-full max-w-[98vw] sm:max-w-3xl overflow-hidden flex flex-col">
         {/* Header */}
         <div className="bg-gradient-to-r from-emerald-600 to-teal-600 px-3 sm:px-6 md:px-8 py-3 sm:py-5 md:py-6 flex-shrink-0">
           <div className="flex items-center justify-between gap-2">
@@ -139,7 +135,7 @@ export const ClassThresholdSettings: React.FC<ClassThresholdSettingsProps> = ({
                 <p className="hidden sm:block text-emerald-50 text-xs md:text-sm mt-0.5 md:mt-1 truncate">Configure thresholds for {currentClass.name}</p>
               </div>
             </div>
-            <button
+            <button aria-label="Close attendance thresholds"
               onClick={onClose}
               className="p-1 sm:p-2 hover:bg-white/10 rounded-lg transition-colors flex-shrink-0"
             >
@@ -149,7 +145,7 @@ export const ClassThresholdSettings: React.FC<ClassThresholdSettingsProps> = ({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-5 md:p-8">
+        <div className="lernova-modal-content min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 md:p-8">
           {/* Error Message */}
           {error && (
             <div className="mb-3 sm:mb-4 md:mb-6 p-2.5 sm:p-3 md:p-4 bg-rose-50 border border-rose-200 rounded-lg">
@@ -469,5 +465,6 @@ export const ClassThresholdSettings: React.FC<ClassThresholdSettingsProps> = ({
         </div>
       </div>
     </div>
+    </ModalLayer>
   );
 };

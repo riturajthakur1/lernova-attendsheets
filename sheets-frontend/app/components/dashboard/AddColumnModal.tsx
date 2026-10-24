@@ -1,4 +1,5 @@
 'use client';
+import ModalLayer from '../ModalLayer';
 import React from 'react';
 import { CheckSquare, Square } from 'lucide-react';
 
@@ -28,18 +29,19 @@ export const AddColumnModal: React.FC<AddColumnModalProps> = ({
   if (!isOpen) return null;
 
   return (
+    <ModalLayer labelledBy="add-column-title" onClose={onClose}>
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/50 backdrop-blur-sm">
-      <div className="w-full max-w-sm sm:max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden animate-in slide-in-from-bottom-4 duration-300">
+      <div className="lernova-modal-surface flex flex-col min-w-0 w-full max-w-sm sm:max-w-md bg-white rounded-2xl shadow-2xl overflow-y-auto animate-in slide-in-from-bottom-4 duration-300">
         {/* Header */}
-        <div className="bg-gradient-to-r from-emerald-500 via-emerald-600 to-teal-600 px-6 py-5 sm:py-6">
-          <h2 className="text-lg sm:text-xl font-bold text-white leading-tight">Add Custom Column</h2>
+        <div className="shrink-0 bg-gradient-to-r from-emerald-500 via-emerald-600 to-teal-600 px-6 py-5 sm:py-6">
+          <h2 id="add-column-title" className="text-lg sm:text-xl font-bold text-white leading-tight">Add Custom Column</h2>
           <p className="text-xs sm:text-sm text-emerald-100 mt-1 leading-relaxed opacity-90">
             Add new field before date columns
           </p>
         </div>
 
         {/* Form */}
-        <div className="p-6 sm:p-8 space-y-5">
+        <div className="lernova-modal-content flex-1 p-6 sm:p-8 space-y-5">
           {/* Column Label */}
           <div className="space-y-2">
             <label className="text-xs sm:text-sm font-semibold text-slate-800">Column Label</label>
@@ -53,6 +55,7 @@ export const AddColumnModal: React.FC<AddColumnModalProps> = ({
             />
           </div>
 
+          <label className="block text-xs font-semibold text-slate-800">Field type<select value={columnType} onChange={event=>onTypeChange(event.target.value as 'text'|'number')} className="block w-full mt-2 border border-slate-200 rounded-md p-2 text-sm"><option value="text">Text</option><option value="number">Number</option></select></label>
           {/* Ask on Enrollment toggle */}
           <div
             role="checkbox"
@@ -90,7 +93,7 @@ export const AddColumnModal: React.FC<AddColumnModalProps> = ({
         </div>
 
         {/* Footer Buttons */}
-        <div className="px-6 sm:px-8 py-5 sm:py-6 bg-slate-50/50 border-t border-slate-100">
+        <div className="shrink-0 px-6 sm:px-8 py-5 sm:py-6 bg-slate-50/50 border-t border-slate-100">
           <div className="flex flex-col sm:flex-row gap-3">
             <button
               onClick={onCreate}
@@ -109,5 +112,6 @@ export const AddColumnModal: React.FC<AddColumnModalProps> = ({
         </div>
       </div>
     </div>
+    </ModalLayer>
   );
 };

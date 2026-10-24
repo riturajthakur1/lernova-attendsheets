@@ -1,37 +1,7 @@
-import type { Student } from '@/types';
-
 interface AttendanceValue {
     sessions?: Array<{ id: string; name: string; status: 'P' | 'A' | 'L' }>;
     status?: 'P' | 'A' | 'L';
     count?: number;
-}
-
-function normalizeIdentityValue(value: unknown): string {
-    if (typeof value === 'string') return value.trim().toLowerCase();
-    if (typeof value === 'number') return String(value);
-    return '';
-}
-
-export function getStudentIdentityKey(
-    student: Student,
-    enrollmentMode?: 'enrollment_via_id' | 'manual_entry' | 'import_data'
-): string {
-    const email = normalizeIdentityValue((student as Record<string, unknown>).email);
-    if (email) return `email:${email}`;
-
-    const rollNo = normalizeIdentityValue(student.rollNo);
-    const name = normalizeIdentityValue(student.name);
-
-    // For manual/imported classes, prefer stricter matching when both values exist.
-    if ((enrollmentMode === 'manual_entry' || enrollmentMode === 'import_data') && name && rollNo) {
-        return `name-roll:${name}:${rollNo}`;
-    }
-
-    if (name) return `name:${name}`;
-    if (rollNo) return `roll:${rollNo}`;
-
-    const id = normalizeIdentityValue(student.id);
-    return id ? `id:${id}` : 'unknown-student';
 }
 
 function countAttendanceValue(

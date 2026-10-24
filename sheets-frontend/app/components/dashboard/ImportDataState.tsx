@@ -3,13 +3,17 @@
 import React, { useState } from 'react';
 import { Upload, FileSpreadsheet, Download, X, ArrowLeft, UserPlus, Users as UsersIcon, FileUp, Check } from 'lucide-react';
 import { Class, Student, AttendanceThresholds } from '@/types';
-import Papa from 'papaparse';
-import * as XLSX from 'xlsx';
 
 interface ImportDataStateProps {
+  initialMode?: 'enrollment_via_id'|'manual_entry'|'import_data';
   onImport: (newClass: Class) => void;
   onCancel: () => void;
   defaultThresholds: AttendanceThresholds;
+  academicContext?: { required: boolean; teaching?: boolean; options: Array<{ value: string; label: string; name?: string }> };
+  workspaceLoading?: boolean;
+  workspaceError?: string;
+  onRetryWorkspace?: () => void;
+  creating?: boolean;
 }
 
 type EnrollmentMode = 'enrollment_via_id' | 'manual_entry' | 'import_data';
@@ -22,16 +26,24 @@ interface ImportedStudent extends Student {
 }
 
 export const ImportDataState: React.FC<ImportDataStateProps> = ({
+  initialMode = 'manual_entry',
   onImport,
   onCancel,
   defaultThresholds,
+  academicContext,
+  workspaceLoading = false,
+  workspaceError = '',
+  onRetryWorkspace,
+  creating = false,
 }) => {
   // Step management: mode → name → (import-file if import_data selected)
   const [step, setStep] = useState<'mode' | 'name' | 'import-file'>('mode');
-  const [selectedMode, setSelectedMode] = useState<EnrollmentMode>('enrollment_via_id');
+  const [selectedMode, setSelectedMode] = useState<EnrollmentMode>(initialMode);
 
   // Class data
   const [className, setClassName] = useState('');
+  const [subject, setSubject] = useState('');
+  const [academicUnitId, setAcademicUnitId] = useState('');
   const [importedStudents, setImportedStudents] = useState<Student[]>([]);
   const [error, setError] = useState('');
   const [dragActive, setDragActive] = useState(false);
@@ -42,8 +54,8 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
     {
       id: 'enrollment_via_id' as const,
       icon: UserPlus,
-      title: 'Enroll via Class ID',
-      description: 'Students enroll using a unique Class ID you share',
+      title: 'Student enrollment via Class Code',
+      description: 'Students join using a class code.',
       badge: 'QR Enabled',
       badgeColor: 'bg-emerald-100 text-emerald-700',
       features: [
@@ -74,7 +86,7 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
     {
       id: 'import_data' as const,
       icon: FileUp,
-      title: 'Import from File',
+      title: 'Import CSV or Excel',
       description: 'Upload CSV or Excel file with student roster',
       features: [
         '✓ Bulk import (CSV, Excel)',
@@ -94,9 +106,26 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
     setStep('name');
   };
 
+  const validateAcademicContext = () => {
+    if (creating) return false;
+    if (workspaceLoading) { setError('Wait for your institution structure to load.'); return false; }
+    if (workspaceError) { setError('Reload your institution structure before creating this class.'); return false; }
+    if (academicContext?.required && !academicContext.options.some(option => option.value === academicUnitId)) {
+      setError(academicContext.teaching ? (academicContext.options.length ? 'Choose an unassigned course, subject or module.' : 'Ask your administrator to create a course, subject or module in your batch, or open a class already assigned to you.') : (academicContext.options.length ? 'Choose a batch, semester or course within a batch.' : 'Ask your institution administrator to create a program and batch for your teaching area first.'));
+      return false;
+    }
+    return true;
+  };
+
+  const creationBlocked = creating || workspaceLoading || !!workspaceError || !!(academicContext?.required && !academicContext.options.length);
+  const academicSelection = academicContext?.options.find(option => option.value === academicUnitId);
+
+  const canonicalName = academicContext?.required && academicContext.teaching ? (academicSelection?.name || '') : className.trim();
+
   // Handle class name submission
   const handleClassNameSubmit = () => {
-    if (!className.trim()) {
+    if (!validateAcademicContext()) return;
+    if (!canonicalName) {
       setError('Please enter a class name');
       return;
     }
@@ -107,7 +136,9 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
       // Create empty class for enrollment_via_id or manual_entry
       const newClass: Class = {
         id: Date.now(),
-        name: className.trim(),
+        name: canonicalName,
+        subject: subject.trim(),
+        ...(academicSelection ? { academic_unit_id: academicSelection.value } : {}),
         students: [],
         customColumns: [],
         thresholds: defaultThresholds,
@@ -121,6 +152,7 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
   // File upload handlers
   const handleFileUpload = async (file: File) => {
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { setError('Please choose a file smaller than 5 MB.'); return; }
     const fileExtension = file.name.split('.').pop()?.toLowerCase();
     if (!['csv', 'xlsx', 'xls'].includes(fileExtension || '')) {
       setError('Please upload a valid CSV or Excel file');
@@ -128,7 +160,8 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
     }
     try {
       if (fileExtension === 'csv') {
-        // Parse CSV
+        // Load the parser only when a roster is selected.
+        const { default: Papa } = await import('papaparse');
         Papa.parse(file, {
           header: true,
           skipEmptyLines: true,
@@ -140,9 +173,9 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
           },
         });
       } else {
-        // Parse Excel
+        const XLSX = await import('xlsx');
         const data = await file.arrayBuffer();
-        const workbook = XLSX.read(data);
+        const workbook = XLSX.read(data, { sheetRows: 10002, cellFormula: false, cellHTML: false });
         const sheetName = workbook.SheetNames[0];
         const worksheet = workbook.Sheets[sheetName];
         const jsonData = XLSX.utils.sheet_to_json<ImportedRow>(worksheet);
@@ -154,6 +187,7 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
   };
 
   const processImportedData = (data: ImportedRow[]) => {
+    if (data.length > 10000) { setError('Import at most 10,000 rows at a time. Your plan limits also apply.'); return; }
     if (data.length === 0) {
       setError('File is empty');
       return;
@@ -203,7 +237,6 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
       return true;
     });
 
-    console.log('Detected custom columns:', customColumnNames);
 
     if (!nameCol) {
       setError('Could not find student name column. Please ensure your file has a column with "Name", "Student Name", or similar heading.');
@@ -269,6 +302,7 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
   };
 
   const handleImportComplete = () => {
+    if (!validateAcademicContext()) return;
     if (importedStudents.length === 0) {
       setError('No students to import');
       return;
@@ -294,7 +328,6 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
     }));
 
 
-    console.log('Creating class with custom columns:', customColumns);
 
     // FIX: Map custom field data from column NAMES to column IDs
     const mappedStudents = importedStudents.map(student => {
@@ -318,11 +351,12 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
       return mappedStudent;
     });
 
-    console.log('Mapped students sample:', mappedStudents[0]);
 
     const newClass: Class = {
       id: Date.now(),
-      name: className.trim(),
+      name: canonicalName,
+      subject: subject.trim(),
+      ...(academicSelection ? { academic_unit_id: academicSelection.value } : {}),
       students: mappedStudents,
       customColumns: customColumns,
       thresholds: defaultThresholds,
@@ -335,17 +369,7 @@ export const ImportDataState: React.FC<ImportDataStateProps> = ({
 
 
   const downloadTemplate = () => {
-    const csvContent = `Name,Roll No,Email
-John Doe,101,john.doe@example.com
-Jane Smith,102,jane.smith@example.com
-Mike Johnson,103,mike.johnson@example.com
-
-NOTE: Column Detection - Name columns: "Name", "Student Name", "Full Name", "Student"
-- Roll No columns: "Roll No", "ID", "Student ID", "Enrollment No"
-- Email columns: "Email", "E-mail", "Email Address"
-- Any other column (like "Phone", "Parent Name") will be imported as custom fields
-- Serial number columns (Sr No, #, etc.) are automatically ignored
-- Columns can be in any order!`;
+    const csvContent = `Name,Roll No,Email`;
     const blob = new Blob([csvContent], { type: 'text/csv' });
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -355,153 +379,24 @@ NOTE: Column Detection - Name columns: "Name", "Student Name", "Full Name", "Stu
     window.URL.revokeObjectURL(url);
   };
 
-  const selectedModeConfig = modes.find((m) => m.id === selectedMode) ?? modes[0];
-  const SelectedModeIcon = selectedModeConfig.icon;
-
   return (
-    <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6 lg:p-8">
-      <div className="w-full max-w-sm sm:max-w-2xl lg:max-w-6xl">
-        {/* Step 1: Mode Selection */}
-        {step === 'mode' && (
-          <div className="space-y-6 sm:space-y-8 animate-fade-in">
-            <div className="text-center">
-              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold text-gray-900 mb-3 leading-tight">
-                Create Your Class
-              </h1>
-                <p className="text-base sm:text-lg text-gray-600 max-w-md mx-auto">
-                  Choose how you&apos;d like to add students
-                </p>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-              {modes.map((mode) => {
-                const Icon = mode.icon;
-                return (
-                  <div
-                    key={mode.id}
-                    onClick={() => handleModeSelect(mode.id)}
-                    className={`group relative p-4 sm:p-6 bg-white rounded-2xl border-2 border-gray-200 ${mode.hoverBorder} hover:shadow-xl transition-all cursor-pointer h-full flex flex-col`}
-                  >
-                    {mode.badge && (
-                      <div className="absolute -top-3 left-1/2 -translate-x-1/2">
-                        <span className={`px-2 sm:px-3 py-1 text-xs font-bold rounded-full ${mode.badgeColor} shadow-sm`}>
-                          {mode.badge}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex flex-col items-center text-center space-y-3 sm:space-y-4 flex-1">
-                      {/* Icon */}
-                      <div className={`p-3 sm:p-4 rounded-2xl ${mode.iconBg} transition-transform group-hover:scale-110 mx-auto`}>
-                        <Icon className={`w-6 h-6 sm:w-8 sm:h-8 ${mode.iconColor}`} />
-                      </div>
-                      {/* Title & Description */}
-                      <div className="space-y-2 flex-1">
-                        <h3 className="text-lg sm:text-xl font-bold text-gray-900 mb-2 leading-tight">
-                          {mode.title}
-                        </h3>
-                        <p className="text-xs sm:text-sm text-gray-600 leading-relaxed">
-                          {mode.description}
-                        </p>
-                      </div>
-                      {/* Features */}
-                      <ul className="space-y-1 sm:space-y-2 text-left w-full pb-8 flex-1 min-h-0">
-                        {mode.features.map((feature, idx) => (
-                          <li
-                            key={idx}
-                            className={`text-xs font-medium sm:text-sm font-medium ${feature.startsWith('✗')
-                                ? 'text-rose-400'
-                                : 'text-black'
-                              }`}
-                          >
-                            {feature}
-                          </li>
-                        ))}
-                      </ul>
-                      {/* Select Button */}
-                      <button className="w-full mt-4 px-4 py-2 sm:py-3 bg-gray-100 group-hover:bg-emerald-600 group-hover:text-white text-gray-700 font-semibold rounded-xl transition-all text-sm sm:text-base">
-                        Select This Option
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="text-center pt-4">
-              <button
-                onClick={onCancel}
-                className="text-gray-600 hover:text-gray-900 font-medium transition-colors text-sm sm:text-base"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 2: Class Name Input */}
-        {step === 'name' && (
-          <div className="max-w-md sm:mx-auto max-w-xl space-y-6 animate-fade-in">
-            <button
-              onClick={() => {
-                setStep('mode');
-                setError('');
-              }}
-              className="flex items-center gap-2 text-gray-600 hover:text-gray-900 transition-colors text-sm sm:text-base"
-            >
-              <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
-              Back to options
-            </button>
-            <div className="bg-white rounded-2xl shadow-xl p-6 sm:p-8 border border-gray-200">
-              <div className="text-center mb-6 sm:mb-8">
-                <div className={`inline-flex p-3 sm:p-4 rounded-2xl ${selectedModeConfig.iconBg} mb-4 mx-auto`}>
-                  <SelectedModeIcon className={`w-8 h-8 sm:w-10 sm:h-10 ${selectedModeConfig.iconColor}`} />
-                </div>
-                <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-2 leading-tight">
-                  Name Your Class
-                </h2>
-                <p className="text-gray-600 text-sm sm:text-base max-w-md mx-auto">
-                  {selectedMode === 'enrollment_via_id' && 'Students will enroll using a Class ID you share'}
-                  {selectedMode === 'manual_entry' && 'You can add students manually in the sheet'}
-                  {selectedMode === 'import_data' && 'Get ready to import your student roster'}
-                </p>
-              </div>
-              {error && (
-                <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm flex items-start gap-2">
-                  <X className="w-5 h-5 flex-shrink-0 mt-0.5" />
-                  <span>{error}</span>
-                </div>
-              )}
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm sm:text-base font-semibold text-gray-700 mb-2">
-                    Class Name *
-                  </label>
-                  <input
-                    type="text"
-                    value={className}
-                    onChange={(e) => {
-                      setClassName(e.target.value);
-                      setError('');
-                    }}
-                    placeholder="e.g., Computer Science 101"
-                    className="w-full px-4 py-3 border-2 border-gray-200 rounded-xl text-base focus:outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 transition-all"
-                    autoFocus
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && className.trim()) {
-                        handleClassNameSubmit();
-                      }
-                    }}
-                  />
-                </div>
-                <button
-                  onClick={handleClassNameSubmit}
-                  disabled={!className.trim()}
-                  className="w-full px-6 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white font-semibold rounded-xl transition-colors shadow-lg hover:shadow-xl text-sm sm:text-base"
-                >
-                  {selectedMode === 'import_data' ? 'Continue to Import' : 'Create Class'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+    <div className="classroom-create-page">
+      <div className="w-full">
+        {step !== 'import-file' && <>
+          <div className="classroom-sheet-title"><div><h1>Create class</h1><p>Choose how you want to add students. You can also do this later.</p></div></div>
+          <form className="classroom-create-card" onSubmit={event=>{event.preventDefault();handleClassNameSubmit();}}>
+            <h2>1. Choose entry method</h2>
+            <div className="classroom-entry-methods">{[...modes].sort((left,right)=>left.id==='manual_entry'?-1:right.id==='manual_entry'?1:0).map(mode=>{const Icon=mode.icon;return <label key={mode.id} className={selectedMode===mode.id?'selected':''}><input type="radio" name="entry-method" value={mode.id} checked={selectedMode===mode.id} onChange={()=>handleModeSelect(mode.id)}/><Icon size={24}/><strong>{mode.title}</strong><span>{mode.description}</span></label>})}</div>
+            <h2>2. Class details</h2>
+            <div className="classroom-create-fields"><label>Class name <b>*</b><input value={academicContext?.required && academicContext.teaching ? canonicalName : className} readOnly={!!(academicContext?.required && academicContext.teaching)} onChange={event=>{setClassName(event.target.value);setError('');}} maxLength={160} required placeholder={academicContext?.required && academicContext.teaching ? "Choose a course below" : "e.g. Data Structures"}/></label><label>Subject (optional)<input value={subject} onChange={event=>setSubject(event.target.value)} maxLength={160} placeholder="e.g. Computer Science"/></label></div>
+            {workspaceLoading && <p role="status" className="mt-5 text-sm text-slate-600">Loading institution structure…</p>}
+            {workspaceError && <div role="alert" className="classroom-error mt-5"><span>{workspaceError}</span>{onRetryWorkspace && <button type="button" onClick={onRetryWorkspace}>Try again</button>}</div>}
+            {academicContext?.required && !workspaceLoading && !workspaceError && <div className="mt-5"><label className="block text-xs text-slate-600">{academicContext.teaching ? 'Course / subject / module' : 'Batch or curriculum'} <b className="text-red-500">*</b><select aria-label="Batch or curriculum" required value={academicSelection?.value || ''} disabled={creating || !academicContext.options.length} onChange={event=>{setAcademicUnitId(event.target.value);setError('');}} className="mt-2 block w-full rounded-md border border-slate-300 bg-white px-3 py-3 text-sm text-slate-800"><option value="">{academicContext.teaching ? "Choose an unassigned class" : "Choose a batch or curriculum"}</option>{academicContext.options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label><p className="mt-2 text-xs leading-relaxed text-slate-500">{academicContext.teaching ? (academicContext.options.length ? 'The selected course, subject or module is your attendance class. Its name, batch and semester come from the institution structure.' : 'No unassigned courses, subjects or modules are available in your teaching area. Open a class already assigned to you, or ask your administrator to add one.') : academicContext.options.length ? 'Your class will belong to the selected batch. Choose its semester or a course, subject, topic, module or lesson within that semester when applicable.' : 'No batches are available in your teaching area. Ask your institution administrator to set up the structure and assign your teaching area.'}</p>{onRetryWorkspace && <button type="button" disabled={creating} className="mt-2 text-xs font-medium text-emerald-700 underline" onClick={onRetryWorkspace}>Refresh structure</button>}</div>}
+            {error&&<div className="classroom-error" role="alert">{error}</div>}
+            <div className="classroom-create-note"><UsersIcon size={21}/><div><strong>Workspace plan limits</strong><p>Your class and student limits are checked when you create this class.</p></div></div>
+            <footer><button type="button" disabled={creating} onClick={onCancel}>Cancel</button><button type="submit" disabled={creationBlocked} className="primary disabled:opacity-50">{creating ? 'Creating…' : selectedMode==='import_data'?'Continue to import':'Create class'}</button></footer>
+          </form>
+        </>}
 
         {/* Step 3: File Import (only for import_data mode) */}
         {step === 'import-file' && (
@@ -524,11 +419,12 @@ NOTE: Column Detection - Name columns: "Name", "Student Name", "Full Name", "Stu
                   <FileSpreadsheet className="w-8 h-8 sm:w-10 sm:h-10 text-purple-600" />
                 </div>
                 <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-2 leading-tight">
-                  Import Students for &quot;{className}&quot;
+                  Import Students for &quot;{canonicalName}&quot;
                 </h2>
                 <p className="text-gray-600 text-sm sm:text-base max-w-md mx-auto">
                   Upload CSV or Excel file with your student roster
                 </p>
+                {academicSelection && <p className="mt-3 break-words text-xs text-emerald-700">{academicSelection.label}</p>}
               </div>
               {error && (
                 <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 flex items-start gap-3 text-sm">
@@ -695,9 +591,10 @@ NOTE: Column Detection - Name columns: "Name", "Student Name", "Full Name", "Stu
                     </button>
                     <button
                       onClick={handleImportComplete}
+                      disabled={creationBlocked}
                       className="flex-1 px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl transition-colors shadow-lg hover:shadow-xl text-sm sm:text-base"
                     >
-                      Create Class with {importedStudents.length} Students
+                      {creating ? 'Creating…' : `Create Class with ${importedStudents.length} Students`}
                     </button>
                   </div>
                 </div>

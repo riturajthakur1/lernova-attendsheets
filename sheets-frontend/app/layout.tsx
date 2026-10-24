@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AuthProvider } from "@/lib/auth-context-email";
@@ -15,17 +16,19 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Lernova Attendsheets - Advanced Attendance Management",
-  description: "",
+  title: "Lernova Attendsheets — Precision Attendance & Anti-Proxy QR Tracking",
+  description: "Track classroom attendance with rotating QR codes, device fingerprint verification, live monthly matrices, and automated risk insights for educators and students.",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const nonce = (await headers()).get("x-nonce") || undefined;
   return (
     <html lang="en">
+      <head><meta name="csp-nonce" content={nonce}/></head>
       <body className={`${geistSans.variable} ${geistMono.variable}`}>
         <NetworkStatus />
         <AuthProvider>

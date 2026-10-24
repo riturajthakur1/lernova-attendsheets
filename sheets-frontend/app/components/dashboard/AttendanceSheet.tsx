@@ -1,12 +1,15 @@
 'use client';
+import { apiFetch, authorizationHeaders, currentAccessToken, API_URL } from '@/lib/api-client';
 
+
+
+
+import ModalLayer from '../ModalLayer';
 import React, { useState } from 'react';
-import { Plus, X, Users, Trash2, Settings, Download, FileText, FileSpreadsheet, File, Check, Edit2, QrCode, UserPlus, Search, ArrowUpDown } from 'lucide-react';
-import Papa from 'papaparse';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
+import { Plus, X, Users, Trash2, Settings, Download, FileText, FileSpreadsheet, Check, Edit2, QrCode, UserPlus, Search, ArrowUpDown, Upload, ChevronLeft, ChevronRight, ShieldCheck } from 'lucide-react';
 import { MultiSessionModal } from './MultiSessionAttendance';
+import { RosterImport } from './RosterImport';
+import { DaySessionsDrawer } from './DaySessionsDrawer';
 import { Class, AttendanceThresholds } from '@/types';
 
 interface AttendanceValue {
@@ -27,6 +30,16 @@ interface Student {
 
 interface AttendanceSheetProps {
   activeClass: Class;
+  canManageClass?: boolean;
+  startImport?: boolean;
+  exportsAllowed?: boolean;
+  classOptions: Class[];
+  onClassSelect: (id: number) => void;
+  periodSelector: React.ReactNode;
+  saving: boolean;
+  saveError: string;
+  onSave: () => Promise<boolean>;
+  onPersistClass: (value: Class) => Promise<boolean>;
   currentMonth: number;
   currentYear: number;
   onAddStudent: () => void;
@@ -43,22 +56,66 @@ interface AttendanceSheetProps {
   onUpdateClassData: (updatedClass: Class) => void;
 }
 
-interface AttendanceSession {
-  id: string;
-  sessionName?: string;
-  status?: 'P' | 'A' | 'L';
-}
 type SortingMode = 'file_order' | 'ascending' | 'descending';
+
+function StudentNameInput({ name, onCommit }: { name: string; onCommit: (value: string) => void }) {
+  const [draft, setDraft] = useState(name);
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState('');
+  const cancelCommit = React.useRef(false);
+  const errorId = React.useId();
+  return <>
+    <input
+      type="text"
+      value={editing ? draft : name}
+      maxLength={160}
+      aria-label="Student name"
+      aria-invalid={!!error}
+      aria-describedby={error ? errorId : undefined}
+      onFocus={() => { cancelCommit.current = false; setDraft(name); setEditing(true); setError(''); }}
+      onChange={event => { setDraft(event.target.value); setError(''); }}
+      onBlur={event => {
+        setEditing(false);
+        if (cancelCommit.current) { cancelCommit.current = false; return; }
+        const next = event.currentTarget.value.trim();
+        if (!next || next.length > 160) {
+          setDraft(name);
+          setError('Student name is required (up to 160 characters).');
+          return;
+        }
+        setError('');
+        setDraft(next);
+        if (next !== name) onCommit(next);
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
+        if (event.key === 'Escape') { event.preventDefault(); cancelCommit.current = true; setDraft(name); setError(''); event.currentTarget.blur(); }
+      }}
+      className="w-full text-xs sm:text-sm font-medium text-black bg-transparent focus:bg-white focus:ring-2 focus:ring-emerald-500 rounded-lg px-2 py-1 border border-transparent focus:border-emerald-500 transition-all cursor-text"
+      placeholder="Student Name"
+    />
+    {error && <small id={errorId} role="alert" className="block px-2 text-xs text-rose-600">{error}</small>}
+  </>;
+}
 
 export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
   activeClass,
+  canManageClass = true,
+  startImport = false,
+  exportsAllowed = true,
+  classOptions,
+  onClassSelect,
+  periodSelector,
+  saving,
+  saveError,
+  onSave,
+  onPersistClass,
   currentMonth,
   currentYear,
   onAddStudent,
   onUpdateStudent,
   onDeleteStudent,
   onToggleAttendance,
-  onIncrementAttendance,
   onAddColumn,
   onDeleteColumn,
   defaultThresholds,
@@ -67,6 +124,17 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
   onOpenQRAttendance,
   onUpdateClassData,
 }) => {
+  const codeEnrollment = ['enrollment_via_id', 'link_based_enrollment'].includes(activeClass.enrollment_mode || '');
+  const canEditRoster = !codeEnrollment;
+  const [daySessionsDate,setDaySessionsDate]=useState('');
+  const [showRosterImport, setShowRosterImport] = useState(startImport && !codeEnrollment);
+  const [weekStart, setWeekStart] = useState(() => {
+    const today = new Date();
+    return today.getMonth() === currentMonth && today.getFullYear() === currentYear ? Math.max(1, Math.min(today.getDate() - 3, new Date(currentYear, currentMonth + 1, 0).getDate() - 6)) : 1;
+  });
+  const [viewAllDays, setViewAllDays] = useState(false);
+  const [showStudentDetails,setShowStudentDetails] = useState(false);
+  const [today] = useState(()=>new Date());
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportSuccess, setExportSuccess] = useState(false);
@@ -81,32 +149,23 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const defaultSortingMode: SortingMode =
     activeClass.enrollment_mode === 'import_data' ? 'file_order' : 'ascending';
-  const [sortingMode, setSortingMode] = useState<SortingMode>(
-    (activeClass.sorting_mode as SortingMode) || defaultSortingMode
-  );
-  const [sessionData, setSessionData] = useState<Record<string, AttendanceSession[]>>({});
+  const sortingMode: SortingMode = (activeClass.sorting_mode as SortingMode) || defaultSortingMode;
   const [showMultiSessionModal, setShowMultiSessionModal] = useState(false);
-  const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const [selectedStudent, setSelectedStudent] = useState<number | null>(null);
   const [multiSessionStudentName, setMultiSessionStudentName] = useState('');
   const [multiSessionDate, setMultiSessionDate] = useState('');
   const [multiSessionCurrentData, setMultiSessionCurrentData] = useState<Array<{ id: string; name: string; status: 'P' | 'A' | 'L' | null }>>([]);
 
-  React.useEffect(() => {
-    setSortingMode((activeClass.sorting_mode as SortingMode) || defaultSortingMode);
-  }, [activeClass.id, activeClass.sorting_mode, defaultSortingMode]);
-
   const fetchClassData = async (classId: number) => {
     try {
-      // ✅ FIX: Check BOTH sessionStorage AND localStorage
-      const token = sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
+      const token = currentAccessToken();
       if (!token) return null;
   
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/classes/${classId}`,
+      const response = await apiFetch(
+        `${API_URL}/classes/${classId}`,
         {
           headers: {
-            'Authorization': `Bearer ${token}`
+            ...authorizationHeaders(token)
           }
         }
       );
@@ -124,16 +183,14 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
 
   const handleRightClick = (e: React.MouseEvent, studentId: number, day: number) => {
     e.preventDefault();
-  
+    if (saving) return;
     const student = activeClass.students.find(s => s.id === studentId);
     if (!student) return;
   
     const dateKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     const dayData = student.attendance[dateKey];
   
-    console.log('[RIGHT_CLICK] Student:', student.name);
-    console.log('[RIGHT_CLICK] Date:', dateKey);
-    console.log('[RIGHT_CLICK] Current data:', dayData);
+
   
     // Parse current sessions with proper typing
     let currentSessions: Array<{ id: string; name: string; status: 'P' | 'A' | 'L' | null }> = [];
@@ -141,7 +198,6 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
     if (dayData) {
       if (typeof dayData === 'object' && dayData !== null && 'sessions' in dayData) {
         // NEW FORMAT: sessions array
-        console.log('[RIGHT_CLICK] Format: sessions array');
         const sessionsData = dayData as { sessions: Array<{ id: string; name: string; status: 'P' | 'A' | 'L' }> };
         currentSessions = sessionsData.sessions.map(s => ({ 
           id: s.id,
@@ -150,7 +206,6 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
         }));
       } else if (typeof dayData === 'object' && dayData !== null && 'status' in dayData) {
         // OLD FORMAT: { status: 'P', count: 2 }
-        console.log('[RIGHT_CLICK] Format: status+count');
         const oldFormat = dayData as { status: 'P' | 'A' | 'L'; count?: number };
         const count = oldFormat.count || 1;
         for (let i = 0; i < count; i++) {
@@ -162,7 +217,6 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
         }
       } else if (typeof dayData === 'string') {
         // VERY OLD FORMAT: 'P' | 'A' | 'L'
-        console.log('[RIGHT_CLICK] Format: simple string');
         currentSessions.push({
           id: 'session_1',
           name: 'Session 1',
@@ -180,12 +234,10 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
       });
     }
   
-    console.log('[RIGHT_CLICK] Opening modal with sessions:', currentSessions);
   
     setMultiSessionStudentName(student.name);
     setMultiSessionDate(dateKey);
     setMultiSessionCurrentData(currentSessions);
-    setSelectedDay(day);
     setSelectedStudent(studentId);
     setShowMultiSessionModal(true);
   };
@@ -197,21 +249,13 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
     }
   
     try {
-      // ✅ FIX: Check BOTH sessionStorage AND localStorage
-      const token = sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
+      const token = currentAccessToken();
       if (!token) {
         console.error('[MULTI_SESSION] No auth token');
         alert('Please login again');
         return;
       }
   
-      console.log('[MULTI_SESSION] ═══════════════════════════════════');
-      console.log('[MULTI_SESSION] SAVING MULTI-SESSION ATTENDANCE');
-      console.log('[MULTI_SESSION] Student ID:', selectedStudent);
-      console.log('[MULTI_SESSION] Date:', multiSessionDate);
-      console.log('[MULTI_SESSION] Class ID:', activeClass.id);
-      console.log('[MULTI_SESSION] Mode:', activeClass.enrollment_mode);
-      console.log('[MULTI_SESSION] Sessions:', sessions);
   
       // Prepare payload
       const payload = {
@@ -224,21 +268,19 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
         }))
       };
   
-      console.log('[MULTI_SESSION] Payload:', JSON.stringify(payload, null, 2));
   
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/classes/${activeClass.id}/multi-session-attendance`,
+      const response = await apiFetch(
+        `${API_URL}/classes/${activeClass.id}/multi-session-attendance`,
         {
           method: 'PUT',
           headers: {
-            'Authorization': `Bearer ${token}`,
+            ...authorizationHeaders(token),
             'Content-Type': 'application/json'
           },
           body: JSON.stringify(payload)
         }
       );
   
-      console.log('[MULTI_SESSION] Response status:', response.status);
   
       if (!response.ok) {
         let errorMessage = 'Failed to save attendance';
@@ -246,7 +288,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
           const errorData = await response.json();
           console.error('[MULTI_SESSION] Error response:', errorData);
           errorMessage = errorData.detail || errorData.message || JSON.stringify(errorData);
-        } catch (e) {
+        } catch {
           const errorText = await response.text();
           console.error('[MULTI_SESSION] Error text:', errorText);
           errorMessage = errorText || `Server error ${response.status}`;
@@ -254,8 +296,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
         throw new Error(errorMessage);
       }
   
-      const result = await response.json();
-      console.log('[MULTI_SESSION] ✅ Success:', result);
+      await response.json();
   
       // Update local state with proper typing
       const validSessions = sessions.filter(s => s.status !== null) as Array<{ 
@@ -279,7 +320,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
               ...student,
               attendance: {
                 ...student.attendance,
-                ...(newAttendanceValue ? { [multiSessionDate]: newAttendanceValue } : {})
+                [multiSessionDate]: newAttendanceValue
               }
             };
           }
@@ -289,7 +330,6 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
   
       // Recalculate stats
       let totalPresent = 0;
-      let totalAbsent = 0;
       let totalLate = 0;
       let total = 0;
   
@@ -301,7 +341,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
               sessionsData.sessions.forEach((session) => {
                 total++;
                 if (session.status === 'P') totalPresent++;
-                else if (session.status === 'A') totalAbsent++;
+
                 else if (session.status === 'L') totalLate++;
               });
             } else if (typeof dayData === 'object' && 'status' in dayData) {
@@ -309,12 +349,12 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
               const count = oldFormat.count || 1;
               total += count;
               if (oldFormat.status === 'P') totalPresent += count;
-              else if (oldFormat.status === 'A') totalAbsent += count;
+
               else if (oldFormat.status === 'L') totalLate += count;
             } else if (typeof dayData === 'string') {
               total++;
               if (dayData === 'P') totalPresent++;
-              else if (dayData === 'A') totalAbsent++;
+
               else if (dayData === 'L') totalLate++;
             }
           }
@@ -332,12 +372,9 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
   
       onUpdateClassData(updatedClass);
       
-      console.log('[MULTI_SESSION] ✅ Local state updated');
-      console.log('[MULTI_SESSION] ═══════════════════════════════════\n');
   
       // Close modal
       setShowMultiSessionModal(false);
-      setSelectedDay(null);
       setSelectedStudent(null);
   
     } catch (error) {
@@ -349,7 +386,6 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
     
   const handleCloseMultiSession = () => {
     setShowMultiSessionModal(false);
-    setSelectedDay(null);
     setSelectedStudent(null);
   };
 
@@ -377,11 +413,9 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
     currentYear: number
   ): string => {
     let present = 0;
-    let absent = 0;
     let late = 0;
     let total = 0;
 
-    console.log(`[CALCULATE] Processing student: ${student.name}`);
 
     for (let day = 1; day <= daysInMonth; day++) {
       const dateKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
@@ -394,7 +428,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
             if (session.status) {
               total++;
               if (session.status === 'P') present++;
-              else if (session.status === 'A') absent++;
+
               else if (session.status === 'L') late++;
             }
           });
@@ -404,14 +438,14 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
           const count = attendanceValue.count || 1;
           total += count;
           if (attendanceValue.status === 'P') present += count;
-          else if (attendanceValue.status === 'A') absent += count;
+
           else if (attendanceValue.status === 'L') late += count;
         }
         // VERY OLD FORMAT: 'P' | 'A' | 'L'
         else if (typeof attendanceValue === 'string') {
           total++;
           if (attendanceValue === 'P') present++;
-          else if (attendanceValue === 'A') absent++;
+
           else if (attendanceValue === 'L') late++;
         }
       }
@@ -419,7 +453,6 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
 
     const percentage = total > 0 ? ((present + late) / total) * 100 : 0;
 
-    console.log(`[CALCULATE] ${student.name}: ${present}P + ${late}L / ${total} = ${percentage.toFixed(3)}%`);
 
     return percentage.toFixed(3);
   };
@@ -629,6 +662,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
   const exportToCSV = async () => {
     setExporting(true);
     try {
+      const { default: Papa } = await import('papaparse');
       const { headers, rows } = prepareExportData();
 
       // Ensure rows maintain the correct column order
@@ -642,6 +676,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
 
       const csv = Papa.unparse(orderedRows, {
         quotes: true,
+        escapeFormulae: /^[\s]*[=+@\-\t\r]/,
         header: true,
         columns: headers // Explicitly specify column order
       });
@@ -676,6 +711,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
   const exportToExcel = async () => {
     setExporting(true);
     try {
+      const XLSX = await import('xlsx');
       const { headers, rows } = prepareExportData();
 
       // Ensure rows maintain the correct column order
@@ -737,6 +773,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
   const exportToPDF = async () => {
     setExporting(true);
     try {
+      const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
       const { headers, rows } = prepareExportData();
 
       const pdf = new jsPDF({
@@ -942,47 +979,11 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
   };
 
   const handleSortingModeChange = async (newMode: SortingMode) => {
-    if (newMode === sortingMode) {
-      return;
-    }
-    setSortingMode(newMode);
-
-    const updatedClass: Class = {
-      ...activeClass,
-      sorting_mode: newMode,
-    };
-
+    if (saving || newMode === sortingMode) return;
+    const updatedClass: Class = { ...activeClass, sorting_mode: newMode };
     onUpdateClassData(updatedClass);
-
-    try {
-      const token = sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
-      if (!token) return;
-
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/classes/${activeClass.id}`, {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(updatedClass),
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        if (data?.class) {
-          const normalizedClass: Class = {
-            ...data.class,
-            sorting_mode:
-              data.class.sorting_mode ??
-              updatedClass.sorting_mode ??
-              (data.class.enrollment_mode === 'import_data' ? 'file_order' : 'ascending'),
-          };
-          onUpdateClassData(normalizedClass);
-        }
-      }
-    } catch (error) {
-      console.error('Failed to persist sorting mode:', error);
-    }
+    // Share the classroom save queue, timeout and visible retry/error state.
+    await onPersistClass(updatedClass);
   };
 
   // Filter students based on search query
@@ -995,80 +996,35 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
   );
 
 
-  // Fetch sessions for the current month
-  React.useEffect(() => {
-    const fetchMonthSessions = async () => {
-      const token = localStorage.getItem('access_token');
-      if (!token) return;
-
-      const sessionsMap: Record<string, AttendanceSession[]> = {};
-
-      // Fetch sessions for each day of the month
-      for (let day = 1; day <= daysInMonth; day++) {
-        const dateKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-
-        try {
-          const response = await fetch(
-            `${process.env.NEXT_PUBLIC_API_URL}/sessions/${activeClass.id}?date=${dateKey}`,
-            { headers: { Authorization: `Bearer ${token}` } }
-          );
-
-          if (response.ok) {
-            const data = await response.json();
-            if (data.sessions && data.sessions.length > 0) {
-              sessionsMap[dateKey] = data.sessions;
-            }
-          }
-        } catch (err) {
-          console.error(`Failed to fetch sessions for ${dateKey}:`, err);
-        }
-      }
-
-      setSessionData(sessionsMap);
-    };
-
-    fetchMonthSessions();
-
-    // Auto-refresh every 5 seconds
-    const interval = setInterval(fetchMonthSessions, 5000);
-    return () => clearInterval(interval);
-  }, [activeClass.id, currentMonth, currentYear, daysInMonth]);
-
   React.useEffect(() => {
     const handleQRScan = async (event: CustomEvent) => {
-      const { classId: scannedClassId, date, count } = event.detail;
+      const { classId: scannedClassId } = event.detail;
       
       // Only refresh if it's for this class
       if (String(scannedClassId) !== String(activeClass.id)) {
         return;
       }
       
-      console.log(`[ATTENDANCE_SHEET] 🔔 New scan detected! Refreshing data...`);
-      console.log(`[ATTENDANCE_SHEET] Date: ${date}, Scan count: ${count}`);
       
       // Fetch updated class data
       const updatedClass = await fetchClassData(activeClass.id);
       if (updatedClass) {
-        console.log(`[ATTENDANCE_SHEET] ✅ Data refreshed successfully`);
         onUpdateClassData(updatedClass);
       }
     };
     
     const handleSessionCompleted = async (event: CustomEvent) => {
-      const { classId: completedClassId, date } = event.detail;
+      const { classId: completedClassId } = event.detail;
       
       // Only refresh if it's for this class
       if (String(completedClassId) !== String(activeClass.id)) {
         return;
       }
       
-      console.log(`[ATTENDANCE_SHEET] 🏁 QR Session completed! Refreshing data...`);
-      console.log(`[ATTENDANCE_SHEET] Date: ${date}`);
       
       // Fetch updated class data
       const updatedClass = await fetchClassData(activeClass.id);
       if (updatedClass) {
-        console.log(`[ATTENDANCE_SHEET] ✅ Data refreshed after session completion`);
         onUpdateClassData(updatedClass);
       }
     };
@@ -1077,19 +1033,30 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
     window.addEventListener('qr-student-scanned', handleQRScan as unknown as EventListener);
     window.addEventListener('qr-session-completed', handleSessionCompleted as unknown as EventListener);
     
-    console.log(`[ATTENDANCE_SHEET] 👂 Listening for real-time QR scan events for class ${activeClass.id}`);
     
     return () => {
       window.removeEventListener('qr-student-scanned', handleQRScan as unknown as EventListener);
       window.removeEventListener('qr-session-completed', handleSessionCompleted as unknown as EventListener);
-      console.log(`[ATTENDANCE_SHEET] 🔇 Stopped listening for QR scan events`);
     };
   }, [activeClass.id, onUpdateClassData]);
 
+  const visibleDays = Array.from({ length: viewAllDays ? daysInMonth : Math.min(7, daysInMonth - weekStart + 1) }, (_, index) => viewAllDays ? index + 1 : weekStart + index);
+  const presentTotal = (student: Student) => {
+    let present = 0, total = 0;
+    for (let day = 1; day <= daysInMonth; day++) {
+      const entry = student.attendance[`${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`];
+      if (!entry) continue;
+      const sessions = typeof entry === 'object' && entry.sessions ? entry.sessions : [{ status: typeof entry === 'string' ? entry : entry.status, count: typeof entry === 'object' ? entry.count || 1 : 1 }];
+      sessions.forEach(item => { const count = 'count' in item && typeof item.count === 'number' ? item.count : 1; if (item.status) total += count; if (item.status === 'P' || item.status === 'L') present += count; });
+    }
+    return `${present} / ${total}`;
+  };
   return (
     <>
+      <div className="classroom-sheet-title"><div><h1>Attendance Sheet</h1><p>Mark and manage attendance for your class.</p></div><div className="classroom-save-state" role="status">{saving ? 'Saving changes…' : saveError ? 'Changes not saved' : <><ShieldCheck size={15}/>All changes saved</>}</div></div>
       {/* Header Section */}
-      <div className="mb-4 sm:mb-6">
+      <div className="classroom-sheet-heading mb-4 sm:mb-6">
+      <span className="sr-only" role="status">{exportSuccess ? 'Export downloaded successfully.' : ''}</span>
         <div className="bg-white rounded-xl sm:rounded-2xl shadow-md border border-emerald-200 p-3 sm:p-4 lg:p-6">
           <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 sm:gap-4">
             {/* Left: Class name and info */}
@@ -1125,14 +1092,14 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
               ) : (
                 <div>
                   <div className="flex items-center gap-2 mb-2">
-                    <h2 className="text-xl sm:text-2xl lg:text-3xl font-bold text-emerald-900 break-words">{activeClass.name}</h2>
-                    <button
+                    <label className="classroom-class-select"><span className="sr-only">Select class</span><select value={activeClass.id} onChange={event=>onClassSelect(Number(event.target.value))}>{classOptions.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select><small>{activeClass.students.length} students</small></label>
+                    {canManageClass && (<button
                       onClick={() => setIsEditingClassName(true)}
                       className="p-1.5 sm:p-2 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer group flex-shrink-0"
                       title="Edit class name"
                     >
                       <Edit2 className="w-4 h-4 sm:w-5 sm:h-5 text-slate-400 group-hover:text-emerald-600" />
-                    </button>
+                    </button>)}
                   </div>
                   <div className="flex items-center gap-2">
                     {/* Students pill */}
@@ -1168,40 +1135,46 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
               )}
             </div>
 
+            <div className="classroom-period-select">{periodSelector}</div>
             {/* Right: Action buttons */}
             <div className="flex flex-wrap items-center justify-start lg:justify-end gap-2 w-full lg:w-auto">
               {activeClass.enrollment_mode === 'enrollment_via_id' && (
                 <button
                   onClick={onOpenQRAttendance}
+                  disabled={saving}
                   className="flex items-center gap-1.5 px-3 py-2 text-sm bg-gradient-to-r from-teal-600 to-cyan-600 hover:shadow-lg transition-all text-white font-medium rounded-lg cursor-pointer whitespace-nowrap"
                 >
                   <QrCode className="w-4 h-4" />
-                  <span className="hidden sm:inline">QR Attendance</span>
+                  <span className="hidden sm:inline">Start QR</span>
                   <span className="sm:hidden">QR</span>
                 </button>
               )}
+              {canEditRoster && <button type="button" className="classroom-action" disabled={saving} onClick={() => setShowRosterImport(true)}><Upload size={15}/>Import</button>}
+              {saveError && <button type="button" className="classroom-action" disabled={saving} onClick={() => void onSave()}>Retry saving</button>}
               <div className="relative">
                 <button
                   onClick={() => setShowExportMenu(!showExportMenu)}
-                  disabled={activeClass.students.length === 0}
+                  title={exportsAllowed ? 'Export attendance' : 'Exports are disabled by your institution'}
+                  disabled={!exportsAllowed || activeClass.students.length === 0}
                   className="flex items-center gap-1.5 px-3 py-2 text-sm bg-gradient-to-r from-teal-600 to-emerald-600 text-white font-medium rounded-lg hover:shadow-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                 >
                   <Download className="w-4 h-4" />
-                  <span className="hidden sm:inline">Export Data</span>
+                  <span className="hidden sm:inline">Export</span>
                   <span className="sm:hidden">Export</span>
                 </button>
 
                 {/* Export Format Selection Modal */}
                 {showExportMenu && (
+                  <ModalLayer onClose={() => setShowExportMenu(false)} label="Export attendance">
                   <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-hidden">
+                    <div className="lernova-modal-surface bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-y-auto">
                       {/* Header */}
                       <div className="bg-gradient-to-r from-teal-600 to-cyan-600 px-6 py-5 flex items-center justify-between">
                         <div>
                           <h3 className="text-xl font-bold text-white">Export Attendance</h3>
                           <p className="text-white/90 text-sm mt-1">Choose your format</p>
                         </div>
-                        <button
+                        <button aria-label="Close export dialog"
                           onClick={() => setShowExportMenu(false)}
                           className="p-2 hover:bg-teal-700 rounded-lg transition-colors cursor-pointer"
                         >
@@ -1268,17 +1241,18 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
                       </div>
                     </div>
                   </div>
+                  </ModalLayer>
                 )}
               </div>
 
-              <button
+              {canManageClass && (<button
                 onClick={onOpenSettings}
                 className="flex items-center gap-1.5 px-3 py-2 text-sm bg-white border-2 border-emerald-300 text-emerald-700 font-medium rounded-lg hover:bg-emerald-50 transition-all cursor-pointer whitespace-nowrap"
               >
                 <Settings className="w-4 h-4" />
                 <span className="hidden sm:inline">Sheet Settings</span>
                 <span className="sm:hidden">Settings</span>
-              </button>
+              </button>)}
             </div>
           </div>
         </div>
@@ -1286,7 +1260,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
 
       {/* Search Bar */}
       {activeClass.students.length > 0 && (
-        <div className="mb-4">
+        <div className="classroom-student-search mb-4">
           <div className="bg-white rounded-xl sm:rounded-2xl shadow-md border border-emerald-200 p-3 sm:p-4">
             <div className="flex flex-col md:flex-row gap-3 sm:gap-4 items-stretch md:items-center max-w-4xl mx-auto">
               <div className="relative w-full order-1 md:order-1">
@@ -1336,6 +1310,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
                   <ArrowUpDown className="w-4 h-4 text-slate-500 ml-1 shrink-0 pointer-events-none" />
                   <select
                     value={sortingMode}
+                    disabled={saving}
                     onChange={(e) => handleSortingModeChange(e.target.value as SortingMode)}
                     aria-label="Sort students"
                     className="w-full min-w-0 px-2 py-2 bg-transparent text-sm sm:text-base font-medium text-slate-900 focus:outline-none cursor-pointer"
@@ -1373,15 +1348,16 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
         </div>
       )}
 
+      <div className="classroom-view-controls"><div><button className={showStudentDetails?'selected':''} onClick={()=>setShowStudentDetails(!showStudentDetails)}>{showStudentDetails?'Hide details':'Student details'}</button><button className={!viewAllDays ? 'selected' : ''} onClick={()=>setViewAllDays(false)}>Week</button><button className={viewAllDays ? 'selected' : ''} onClick={()=>setViewAllDays(true)}>Month</button></div>{!viewAllDays&&<div><button aria-label="Previous week" disabled={weekStart===1} onClick={()=>setWeekStart(Math.max(1,weekStart-7))}><ChevronLeft size={14}/></button><span>{weekStart}–{Math.min(weekStart+6,daysInMonth)} {new Date(currentYear,currentMonth).toLocaleDateString('en-US',{month:'short'})}</span><button aria-label="Next week" disabled={weekStart+6>=daysInMonth} onClick={()=>setWeekStart(Math.min(daysInMonth-6,weekStart+7))}><ChevronRight size={14}/></button></div>}</div>
       {/* Attendance Table */}
-      <div className="bg-white rounded-2xl shadow-md border border-emerald-200 overflow-hidden">
+      <div className={`classroom-attendance-table ${showStudentDetails?'show-details':''} bg-white rounded-2xl shadow-md border border-emerald-200 overflow-hidden`}>
         <div className="max-h-[62vh] overflow-auto">
           <table className="w-full">
             <thead>
               <tr className="bg-gradient-to-r from-emerald-50 to-teal-50 border-b border-emerald-200">
                 <th className="px-2 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider" style={{ minWidth: '80px' }}>Sr No.</th>
                 <th className="px-2 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider" style={{ minWidth: '250px' }}>Student Name</th>
-                <th className="px-2 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider" style={{ minWidth: '120px' }}>Roll No</th>
+                <th className="classroom-detail-column px-2 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider" style={{ minWidth: '120px' }}>Roll No</th>
 
                 {activeClass.customColumns.map((column) => (
                   <th
@@ -1389,35 +1365,33 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
                     className="px-2 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider group relative" style={{ minWidth: '150px' }}>
                     <div className="flex items-center justify-between">
                       <span>{column.label}</span>
-                      <button
+                      {canManageClass && (<button aria-label="Close export dialog"
                         onClick={() => onDeleteColumn(column.id)}
                         className="opacity-0 group-hover:opacity-100 ml-2 p-1 hover:bg-rose-100 rounded transition-all cursor-pointer"
                       >
                         <X className="w-3 h-3 text-rose-500" />
-                      </button>
+                      </button>)}
                     </div>
                   </th>
                 ))}
 
-                <th className="px-2 py-2 sm:px-3 sm:py-3 lg:px-4 lg:py-4 text-center">
-                  <button
+                {canManageClass && (<th className="px-2 py-2 sm:px-3 sm:py-3 lg:px-4 lg:py-4 text-center">
+                  {canManageClass && (<button
                     onClick={onAddColumn}
                     className="p-1.5 hover:bg-emerald-100 rounded-lg transition-colors group cursor-pointer"
                     title="Add custom column"
                   >
                     <Plus className="w-4 h-4 text-slate-400 group-hover:text-emerald-600" />
-                  </button>
-                </th>
+                  </button>)}
+                </th>)}
 
-                {Array.from({ length: daysInMonth }, (_, idx) => (
-                  <th key={idx} className="px-3 py-4 text-center text-xs font-medium text-slate-600 w-12">
-                    {idx + 1}
-                  </th>
+                {visibleDays.map(day => (
+                  <th key={day} data-today={day===today.getDate()&&currentMonth===today.getMonth()&&currentYear===today.getFullYear()} className="classroom-day-heading"><button className="classroom-day-open" disabled={saving} title={saving?'Wait for changes to save':'Manage this day’s sessions'} aria-label={`Open sessions for ${day} ${monthName}`} onClick={()=>setDaySessionsDate(`${currentYear}-${String(currentMonth+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`)}><strong>{day}</strong><small>{new Date(currentYear,currentMonth,day).toLocaleDateString('en-US',{weekday:'short'})}</small></button></th>
                 ))}
 
-                <th className="px-6 py-4 text-center text-xs font-semibold text-slate-700 uppercase tracking-wider w-24">Status</th>
-                <th className="px-6 py-4 text-center text-xs font-semibold text-slate-700 uppercase tracking-wider w-28">Performance</th>
-                <th className="px-2 py-2 sm:px-3 sm:py-3 lg:px-4 lg:py-4 w-12 sm:w-14 lg:w-16"></th>
+                <th className="classroom-summary-heading">Present<br/>/ Total</th><th className="px-6 py-4 text-center text-xs font-semibold text-slate-700 uppercase tracking-wider w-24">Attendance<br/>Rate</th>
+                <th className="classroom-detail-column px-6 py-4 text-center text-xs font-semibold text-slate-700 uppercase tracking-wider w-28">Performance</th>
+                {canEditRoster && <th className="px-2 py-2 sm:px-3 sm:py-3 lg:px-4 lg:py-4 w-12 sm:w-14 lg:w-16"></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-emerald-100">
@@ -1432,17 +1406,12 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
                       <span className="text-sm font-medium text-slate-600">{index + 1}</span>
                     </td>
                     <td className="px-2 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4" style={{ minWidth: '180px' }}>
-                      <input
-                        type="text"
-                        value={student.name}
-                        onChange={(e) => onUpdateStudent(student.id, 'name', e.target.value)}
-                        className="w-full text-xs sm:text-sm font-medium text-black bg-transparent focus:bg-white focus:ring-2 focus:ring-emerald-500 rounded-lg px-2 py-1 border border-transparent focus:border-emerald-500 transition-all cursor-text"
-                        placeholder="Student Name"
-                      />
+                      {canEditRoster ? <StudentNameInput name={student.name} onCommit={name => onUpdateStudent(student.id, 'name', name)} /> : <span>{student.name}</span>}
                     </td>
-                    <td className="px-2 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4" style={{ minWidth: '100px' }}>
+                    <td className="classroom-detail-column px-2 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4" style={{ minWidth: '100px' }}>
                       <input
                         type="text"
+                        readOnly={!canEditRoster}
                         value={student.rollNo}
                         onChange={(e) => onUpdateStudent(student.id, 'rollNo', e.target.value)}
                         className="w-full text-xs sm:text-sm font-medium text-black bg-transparent focus:bg-white focus:ring-2 focus:ring-emerald-500 rounded-lg px-2 py-1 border border-transparent focus:border-emerald-500 transition-all cursor-text"
@@ -1452,7 +1421,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
 
                     {activeClass.customColumns.map((column) => (
                       <td key={column.id} className="px-2 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4" style={{ minWidth: '120px' }}>
-                        {column.type === 'select' ? (
+                        {!canEditRoster ? <span>{String(student[column.id] ?? '—')}</span> : column.type === 'select' ? (
                           <select
                             value={String(student[column.id] ?? '')}
                             onChange={(e) => onUpdateStudent(student.id, column.id, e.target.value)}
@@ -1475,10 +1444,10 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
                       </td>
                     ))}
 
-                    <td className="px-4 py-4"></td>
+                    {canManageClass && <td className="px-4 py-4"></td>}
 
-                    {Array.from({ length: daysInMonth }, (_, dayIdx) => {
-                      const day = dayIdx + 1;
+                    {visibleDays.map((day) => {
+                      const dayIdx = day - 1;
                       const dateKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
                       const attendance = student.attendance[dateKey];
 
@@ -1487,6 +1456,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
                       let count = 0;
                       let hasMultipleSessions = false;
                       let hasMixedStatuses = false;
+                      const hasSessionRecord = !!attendance && typeof attendance === 'object' && 'sessions' in attendance && Array.isArray(attendance.sessions);
 
                       if (attendance) {
                         if (
@@ -1526,17 +1496,23 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
                       }
 
                       return (
-                        <td key={dayIdx} className="px-2 py-1.5 sm:px-2 sm:py-2 lg:px-3 lg:py-2 text-center">
+                        <td key={dayIdx} data-today={day===today.getDate()&&currentMonth===today.getMonth()&&currentYear===today.getFullYear()} className="px-2 py-1.5 sm:px-2 sm:py-2 lg:px-3 lg:py-2 text-center">
                           <button
-                            onClick={() => onToggleAttendance(student.id, day)}
+                            onClick={() => {
+                              if (saving) return;
+                              if (hasSessionRecord) setDaySessionsDate(dateKey);
+                              else onToggleAttendance(student.id, day);
+                            }}
                             onContextMenu={(e) => handleRightClick(e, student.id, day)}
-                            className={`relative w-9 h-9 sm:w-8 sm:h-8 lg:w-9 lg:h-9 text-xs font-bold rounded-lg transition-all cursor-pointer shadow-sm ${displayStatus === 'P' ? 'bg-emerald-500 text-white hover:bg-emerald-600' :
+                            aria-label={`${student.name}, ${day} ${monthName}: ${displayStatus || 'No class'}. ${hasSessionRecord ? 'Open day sessions.' : 'Click to change, right-click for sessions.'}`}
+                            data-attendance={displayStatus || 'none'}
+                            className={`classroom-attendance-cell relative w-9 h-9 sm:w-8 sm:h-8 lg:w-9 lg:h-9 text-xs font-bold rounded-lg transition-all cursor-pointer shadow-sm ${displayStatus === 'P' ? 'bg-emerald-500 text-white hover:bg-emerald-600' :
                               displayStatus === 'A' ? 'bg-rose-500 text-white hover:bg-rose-600' :
                                 displayStatus === 'L' ? 'bg-amber-500 text-white hover:bg-amber-600' :
                                   'bg-slate-100 text-slate-400 hover:bg-slate-200'
                               }`}
                           >
-                            <span className="relative z-10">{displayStatus || '·'}</span>
+                            <span className="relative z-10">{displayStatus || '–'}</span>
 
                             {/* Count badge - shows total number of sessions */}
                             {count > 1 && (
@@ -1562,38 +1538,41 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
                       );
                     })}
 
+                    <td className="classroom-present-total">{presentTotal(student)}</td>
                     <td className="px-2 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4 text-center">
                       <span className={`inline-block px-2 py-1 sm:px-3 sm:py-1.5 rounded-lg text-xs sm:text-sm font-boldd ${risk.color} ${risk.bg}`}>
                         {attendance}%
                       </span>
                     </td>
-                    <td className="px-2 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4 text-center">
+                    <td className="classroom-detail-column px-2 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4 text-center">
                       <div className="flex items-center justify-center gap-2">
                         <div className={`w-2 h-2 rounded-full ${risk.dot} shadow-sm`}></div>
                         <span className={`text-xs font-medium ${risk.color}`}>{risk.label}</span>
                       </div>
                     </td>
-                    <td className="px-2 py-2 sm:px-3 sm:py-3 lg:px-4 lg:py-4 text-center">
-                      <button
+                    {canEditRoster && (<td className="px-2 py-2 sm:px-3 sm:py-3 lg:px-4 lg:py-4 text-center">
+                      {canEditRoster && (<button
                         onClick={() => onDeleteStudent(student.id)}
                         className="opacity-0 group-hover:opacity-100 p-2 hover:bg-rose-50 rounded-lg transition-all cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4 text-rose-500" />
-                      </button>
-                    </td>
+                      </button>)}
+                    </td>)}
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
-        <div className="bg-gradient-to-r from-emerald-50 to-teal-50 px-6 py-4 border-t border-emerald-200 flex justify-between items-center">
+        {!filteredStudents.length&&<div className="classroom-sheet-empty"><Users size={30}/><h3>{searchQuery ? 'No matching students' : 'Your attendance sheet is ready'}</h3><p>{searchQuery ? 'Try another name or roll number.' : codeEnrollment ? (canManageClass ? 'Share your class code from Join codes. Students appear here when they enroll.' : 'Students join with Department and Batch codes. Your roster updates automatically.') : 'Add your first student or import a roster to start recording attendance.'}</p></div>}
+        <div className="classroom-table-footer bg-gradient-to-r from-emerald-50 to-teal-50 px-6 py-4 border-t border-emerald-200 flex justify-between items-center">
+          <div className="classroom-legend"><span><i data-attendance="P">P</i>Present</span><span><i data-attendance="A">A</i>Absent</span><span><i data-attendance="L">L</i>Late</span><span><i>–</i>No class</span></div>
           <div className="flex items-center gap-4">
             <span className="text-sm text-slate-600">
               Total: <span className="font-semibold text-slate-900">{activeClass.students.length}</span> students
             </span>
           </div>
-          {activeClass.enrollment_mode !== 'enrollment_via_id' && (
+          {canEditRoster && (
             <button
               onClick={onAddStudent}
               className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors font-medium cursor-pointer"
@@ -1607,10 +1586,11 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
 
       {/* CSV/Excel Export Options Modal */}
       {showExportOptions && (
+        <ModalLayer onClose={() => { setShowExportOptions(false); setPendingExportType(null); setExportOnlyClassDays(true); }} closeDisabled={exporting} label={`${pendingExportType === 'csv' ? 'CSV' : 'Excel'} export options`}>
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-3 sm:p-4">
-          <div className="bg-white rounded-xl sm:rounded-2xl shadow-2xl w-full max-w-[95vw] sm:max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
+          <div className="lernova-modal-surface bg-white rounded-xl sm:rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col">
             {/* Header */}
-            <div className={`px-4 sm:px-6 py-3 sm:py-5 flex items-center justify-between ${pendingExportType === 'csv'
+            <div className={`shrink-0 px-4 sm:px-6 py-3 sm:py-5 flex items-center justify-between ${pendingExportType === 'csv'
               ? 'bg-gradient-to-r from-emerald-600 to-teal-600'
               : 'bg-gradient-to-r from-green-600 to-emerald-600'
               }`}>
@@ -1623,7 +1603,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
                   Configure your export settings
                 </p>
               </div>
-              <button
+              <button aria-label="Close export dialog"
                 onClick={() => {
                   setShowExportOptions(false);
                   setPendingExportType(null);
@@ -1636,7 +1616,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
             </div>
 
             {/* Content - Scrollable */}
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+            <div className="lernova-modal-content min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
               {/* Days to Export */}
               <div className="mb-4 sm:mb-6">
                 <label className="block text-xs sm:text-sm font-semibold text-slate-700 mb-2 sm:mb-3">Days to Export</label>
@@ -1686,7 +1666,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
             </div>
 
             {/* Footer */}
-            <div className="bg-slate-50 px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-200 flex flex-col-reverse sm:flex-row items-center justify-between gap-2 sm:gap-0">
+            <div className="shrink-0 bg-slate-50 px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-200 flex flex-col-reverse sm:flex-row items-center justify-between gap-2 sm:gap-0">
               <button
                 onClick={() => {
                   setShowExportOptions(false);
@@ -1718,19 +1698,21 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
             </div>
           </div>
         </div>
+        </ModalLayer>
       )}
 
       {/* PDF Preview Modal */}
       {showPdfPreview && (
+        <ModalLayer onClose={() => { setShowPdfPreview(false); setPdfOrientation('landscape'); setExportOnlyClassDays(true); }} closeDisabled={exporting} label="PDF export preview">
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-3 sm:p-4">
-          <div className="bg-white rounded-xl sm:rounded-2xl shadow-2xl w-full max-w-[95vw] sm:max-w-5xl max-h-[90vh] overflow-hidden flex flex-col">
+          <div className="lernova-modal-surface bg-white rounded-xl sm:rounded-2xl shadow-2xl w-full max-w-5xl overflow-hidden flex flex-col">
             {/* Header */}
-            <div className="bg-gradient-to-r from-red-600 to-rose-600 px-4 sm:px-6 py-3 sm:py-5 flex items-center justify-between">
+            <div className="shrink-0 bg-gradient-to-r from-red-600 to-rose-600 px-4 sm:px-6 py-3 sm:py-5 flex items-center justify-between">
               <div className="flex-1 min-w-0">
                 <h3 className="text-base sm:text-xl font-bold text-white truncate">PDF Export Preview</h3>
                 <p className="text-red-50 text-xs sm:text-sm mt-0.5 sm:mt-1">Configure orientation and preview layout</p>
               </div>
-              <button
+              <button aria-label="Close export dialog"
                 onClick={() => {
                   setShowPdfPreview(false);
                   setPdfOrientation('landscape');
@@ -1742,7 +1724,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
             </div>
 
             {/* Content - Scrollable */}
-            <div className="flex-1 overflow-auto p-4 sm:p-6">
+            <div className="lernova-modal-content min-h-0 flex-1 overflow-auto p-4 sm:p-6">
               {/* Page Orientation */}
               <div className="mb-4 sm:mb-6">
                 <label className="block text-xs sm:text-sm font-semibold text-slate-700 mb-2 sm:mb-3">Page Orientation</label>
@@ -1929,7 +1911,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
             </div>
 
             {/* Footer */}
-            <div className="bg-slate-50 px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-200 flex flex-col-reverse sm:flex-row items-center justify-between gap-2 sm:gap-0">
+            <div className="shrink-0 bg-slate-50 px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-200 flex flex-col-reverse sm:flex-row items-center justify-between gap-2 sm:gap-0">
               <button
                 onClick={() => {
                   setShowPdfPreview(false);
@@ -1958,6 +1940,7 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
             </div>
           </div>
         </div>
+        </ModalLayer>
       )}
 
       {/* Multi-Session Modal */}
@@ -1971,6 +1954,8 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
           onSave={handleSaveMultiSession}
         />
       )}
+      {daySessionsDate&&<DaySessionsDrawer key={daySessionsDate} activeClass={activeClass} date={daySessionsDate} onClose={()=>setDaySessionsDate('')} onUpdate={onUpdateClassData}/>}
+      {showRosterImport&&canEditRoster&&<RosterImport activeClass={activeClass} onClose={()=>setShowRosterImport(false)} onSave={onPersistClass} onUpdate={onUpdateClassData}/>}
     </>
   );
 };

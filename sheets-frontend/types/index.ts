@@ -41,6 +41,16 @@ export interface ClassStatistics {
 
 export interface Class {
   id: number;
+  academic_unit_id?: string | null;
+  batch_id?: string | null;
+  semester_id?: string | null;
+  department_id?: string | null;
+  batch_name?: string;
+  semester_name?: string;
+  program_name?: string;
+  academic_path?: Array<{ id: string; kind: string; name: string }>;
+  academic_path_label?: string;
+  subject?: string;
   name: string;
   students: Student[];
   customColumns: CustomColumn[];

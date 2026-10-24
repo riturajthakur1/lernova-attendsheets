@@ -1,6 +1,6 @@
 // lib/contactService.ts
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+import { API_URL, apiErrorText } from './api-client';
 
 interface ContactFormData {
   name: string;
@@ -18,11 +18,12 @@ class ContactService {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(formData),
+        signal: AbortSignal.timeout(20000),
       });
 
       if (!response.ok) {
         const error = await response.json().catch(() => ({}));
-        throw new Error(error.detail || 'Failed to submit contact form');
+        throw new Error(apiErrorText(error.detail, 'Failed to submit contact form'));
       }
 
       const result = (await response.json()) as { message?: string };

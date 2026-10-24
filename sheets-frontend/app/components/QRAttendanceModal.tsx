@@ -1,8 +1,16 @@
+import { apiFetch, authorizationHeaders, currentAccessToken, API_URL } from '@/lib/api-client';
+
+import ModalLayer from './ModalLayer';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { X, QrCode, Users, Clock, Zap, CheckCircle, Calendar, Maximize2 } from 'lucide-react';
+import { X, QrCode, Users, Clock, CheckCircle, Maximize2, Square, Play, FileDown, RefreshCw, ShieldCheck, Pause } from 'lucide-react';
 import QRCode from 'qrcode';
+import Image from 'next/image';
+import { authRequest } from '@/lib/auth-context-email';
+
 
 interface QRAttendanceModalProps {
+    students?: Array<{id:number;name:string;rollNo:string}>;
+    exportsAllowed?: boolean;
     classId: number;
     className: string;
     totalStudents: number;
@@ -11,12 +19,24 @@ interface QRAttendanceModalProps {
 }
 
 export const QRAttendanceModal: React.FC<QRAttendanceModalProps> = ({
+    students = [],
+    exportsAllowed = true,
     classId,
     className,
     totalStudents,
     currentDate,
     onClose,
 }) => {
+    const [restoring, setRestoring] = useState(true);
+    const [paused, setPaused] = useState(false);
+    const [pausing, setPausing] = useState(false);
+    const [scanLog, setScanLog] = useState<Array<{student_record_id:string|number;scanned_at:string}>>([]);
+    const [arrivals, setArrivals] = useState<Array<string | number>>([]);
+    const [completed, setCompleted] = useState<{present:number;absent:number}|null>(null);
+    const [endedElsewhere, setEndedElsewhere] = useState(false);
+    const [starting, setStarting] = useState(false);
+    const [startedAt, setStartedAt] = useState('');
+    const [endedAt, setEndedAt] = useState('');
     const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
     const [currentCode, setCurrentCode] = useState<string>('');
     const [scannedCount, setScannedCount] = useState<number>(0);
@@ -35,7 +55,8 @@ export const QRAttendanceModal: React.FC<QRAttendanceModalProps> = ({
     const isGeneratingQR = useRef<boolean>(false);
     const timerIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
-    const lastRotationTimeRef = useRef<number>(Date.now());
+    const lastRotationTimeRef = useRef<number>(0);
+    const lastScannedCountRef = useRef<number>(0);
 
     const showNotification = (type: 'success' | 'error' | 'info', message: string) => {
         setNotification({ type, message });
@@ -60,7 +81,7 @@ export const QRAttendanceModal: React.FC<QRAttendanceModalProps> = ({
             const url = await QRCode.toDataURL(JSON.stringify(qrData), {
                 width: 400,
                 margin: 2,
-                color: { dark: '#059669', light: '#ffffff' },
+                color: { dark: '#142825', light: '#ffffff' },
             });
 
             setQrCodeUrl(url);
@@ -71,21 +92,31 @@ export const QRAttendanceModal: React.FC<QRAttendanceModalProps> = ({
         }
     }, [classId, currentDate]);
 
+    useEffect(() => {
+      let active = true;
+      authRequest<{active:boolean;session?:{current_code:string;scanned_students:Array<string|number>;scans?:Array<{student_record_id:string|number;scanned_at:string}>;paused?:boolean;started_at:string;code_generated_at:string;session_number:number;rotation_interval:number}}>(`/qr/session/${classId}?date=${currentDate}`).then(result=>{
+        if (!active || !result.active || !result.session) return;
+        const session=result.session;
+        setIsActive(true);setPaused(!!session.paused);setCurrentCode(session.current_code);setArrivals(session.scanned_students||[]);setScanLog(session.scans||[]);setStartedAt(session.started_at);setSessionNumber(session.session_number||1);setRotationInterval(session.rotation_interval||5);setScannedCount(session.scanned_students?.length||0);lastScannedCountRef.current=session.scanned_students?.length||0;lastRotationTimeRef.current=new Date(session.code_generated_at).getTime();void generateQRCode(session.current_code);
+      }).catch(error=>{if(active)setNotification({type:'error',message:error instanceof Error?error.message:'Unable to check your saved session.'});}).finally(()=>{if(active)setRestoring(false);});
+      return ()=>{active=false;};
+    },[classId,currentDate,generateQRCode]);
+
     const startSession = async () => {
+        setStarting(true);
         try {
-            // ✅ FIX: Check BOTH sessionStorage and localStorage
-            const token = sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
+            const token = currentAccessToken();
             if (!token) {
                 showNotification('error', 'Please login again');
                 return;
             }
 
-            const response = await fetch(
-                `${process.env.NEXT_PUBLIC_API_URL}/qr/start-session`,
+            const response = await apiFetch(
+                `${API_URL}/qr/start-session`,
                 {
                     method: 'POST',
                     headers: {
-                        Authorization: `Bearer ${token}`,
+                        ...authorizationHeaders(token),
                         'Content-Type': 'application/json',
                     },
                     body: JSON.stringify({
@@ -108,9 +139,16 @@ export const QRAttendanceModal: React.FC<QRAttendanceModalProps> = ({
             lastRotationTimeRef.current = Date.now();
 
             setIsActive(true);
+            setPaused(!!session.paused);
+            setScanLog(session.scans || []);
+            setCompleted(null);
+            setEndedElsewhere(false);
+            setStartedAt(session.started_at || new Date().toISOString());
+            setArrivals(session.scanned_students || []);
             setRotationInterval(Number(session.rotation_interval));
             setCurrentCode(session.current_code);
-            setScannedCount(session.scanned_students?.length ?? 0);
+            lastScannedCountRef.current = session.scanned_students?.length ?? 0;
+            setScannedCount(lastScannedCountRef.current);
             setSessionNumber(session.session_number || 1);
             setTimeLeft(Number(session.rotation_interval));
 
@@ -119,7 +157,7 @@ export const QRAttendanceModal: React.FC<QRAttendanceModalProps> = ({
         } catch (err: unknown) {
             console.error('[QR] Start error:', err);
             showNotification('error', err instanceof Error ? err.message : 'Error starting QR session');
-        }
+        } finally { setStarting(false); }
     };
 
     useEffect(() => {
@@ -154,29 +192,49 @@ export const QRAttendanceModal: React.FC<QRAttendanceModalProps> = ({
             return;
         }
 
+        let cancelled = false;
+        let polling = false;
         const pollSession = async () => {
+            if (cancelled || polling) return;
+            polling = true;
             try {
-                // ✅ FIX: Check BOTH sessionStorage and localStorage
-                const token = sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
+                const token = currentAccessToken();
                 if (!token) return;
 
-                const res = await fetch(
-                    `${process.env.NEXT_PUBLIC_API_URL}/qr/session/${classId}?date=${currentDate}`,
-                    { headers: { Authorization: `Bearer ${token}` } }
+                const res = await apiFetch(
+                    `${API_URL}/qr/session/${classId}?date=${currentDate}`,
+                    { headers: { ...authorizationHeaders(token) } }
                 );
 
                 if (!res.ok) return;
                 const data = await res.json();
-                if (!data.active || !data.session) return;
+                if (cancelled) return;
+                if (!data.active || !data.session) {
+                    setIsActive(false);
+                    setEndedElsewhere(true);
+                    setPaused(false);
+                    setIsZoomed(false);
+                    setQrCodeUrl('');
+                    setCurrentCode('');
+                    setTimeLeft(0);
+                    lastCodeRef.current = '';
+                    // Another window has ended this session. Refresh the saved sheet,
+                    // without inventing a final count or completion timestamp.
+                    window.dispatchEvent(new CustomEvent('qr-session-completed', {
+                        detail: { classId, date: currentDate }
+                    }));
+                    return;
+                }
 
                 const session = data.session;
+                setPaused(!!session.paused);
+                setScanLog(session.scans || []);
                 const serverCode = session.current_code;
                 
                 const newScannedCount = session.scanned_students?.length ?? 0;
                 
                 // ✅ NEW: Dispatch event when student count changes (real-time updates)
-                if (newScannedCount > scannedCount) {
-                    console.log(`[QR] New scan detected! ${scannedCount} -> ${newScannedCount}`);
+                if (newScannedCount > lastScannedCountRef.current) {
                     if (typeof window !== 'undefined') {
                         window.dispatchEvent(new CustomEvent('qr-student-scanned', {
                             detail: { classId, date: currentDate, count: newScannedCount }
@@ -184,18 +242,21 @@ export const QRAttendanceModal: React.FC<QRAttendanceModalProps> = ({
                     }
                 }
                 
+                lastScannedCountRef.current = newScannedCount;
                 setScannedCount(newScannedCount);
+                setArrivals(session.scanned_students || []);
                 setSessionNumber(session.session_number || 1);
 
                 if (serverCode !== currentCode) {
-                    console.log(`[QR] Code rotated: ${currentCode} -> ${serverCode}`);
                     setCurrentCode(serverCode);
                     setRotationInterval(Number(session.rotation_interval));
                     lastRotationTimeRef.current = Date.now();
                     await generateQRCode(serverCode);
                 }
             } catch (e) {
-                console.error('[QR] Poll error:', e);
+                if (!cancelled) console.error('[QR] Poll error:', e);
+            } finally {
+                polling = false;
             }
         };
 
@@ -203,6 +264,7 @@ export const QRAttendanceModal: React.FC<QRAttendanceModalProps> = ({
         pollIntervalRef.current = setInterval(pollSession, 2000);
 
         return () => {
+            cancelled = true;
             if (pollIntervalRef.current) {
                 clearInterval(pollIntervalRef.current);
                 pollIntervalRef.current = null;
@@ -210,39 +272,22 @@ export const QRAttendanceModal: React.FC<QRAttendanceModalProps> = ({
         };
     }, [isActive, classId, currentDate, currentCode, generateQRCode]);
 
-    useEffect(() => {
-        const handleEscKey = (event: KeyboardEvent) => {
-            if (event.key === 'Escape' && isZoomed) {
-                setIsZoomed(false);
-            }
-        };
-
-        if (isZoomed) {
-            document.addEventListener('keydown', handleEscKey);
-        }
-
-        return () => {
-            document.removeEventListener('keydown', handleEscKey);
-        };
-    }, [isZoomed]);
-
     const stopSession = async () => {
         setIsStopping(true);
         try {
-            // ✅ FIX: Check BOTH sessionStorage and localStorage
-            const token = sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
+            const token = currentAccessToken();
             if (!token) {
                 showNotification('error', 'Please login again');
                 setIsStopping(false);
                 return;
             }
 
-            const response = await fetch(
-                `${process.env.NEXT_PUBLIC_API_URL}/qr/stop-session`,
+            const response = await apiFetch(
+                `${API_URL}/qr/stop-session`,
                 {
                     method: 'POST',
                     headers: {
-                        Authorization: `Bearer ${token}`,
+                        ...authorizationHeaders(token),
                         'Content-Type': 'application/json',
                     },
                     body: JSON.stringify({
@@ -266,9 +311,10 @@ export const QRAttendanceModal: React.FC<QRAttendanceModalProps> = ({
                 }));
             }
             
-            setTimeout(() => {
-                onClose();
-            }, 2000);
+            setIsActive(false);
+            setScanLog(data.scans || []);
+            setEndedAt(new Date().toISOString());
+            setCompleted({present: data.scanned_count, absent: data.absent_count});
         } catch (err) {
             console.error('Stop error:', err);
             showNotification('error', err instanceof Error ? err.message : 'Failed to stop session');
@@ -277,324 +323,35 @@ export const QRAttendanceModal: React.FC<QRAttendanceModalProps> = ({
         }
     };
 
-    return (
-        <>
-            <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4">
-                <div className="bg-white rounded-xl sm:rounded-2xl shadow-2xl w-full max-w-[95vw] sm:max-w-2xl overflow-hidden flex flex-col max-h-[95vh]">
-                    {/* Header */}
-                    <div className="bg-gradient-to-r from-emerald-600 to-teal-600 px-4 sm:px-6 py-3 sm:py-4 flex-shrink-0">
-                        <div className="flex items-center justify-between">
-                            <div className="flex-1 min-w-0">
-                                <h2 className="text-base sm:text-xl md:text-2xl font-bold text-white truncate">
-                                    QR Code Attendance
-                                </h2>
-                                <p className="text-emerald-50 text-xs sm:text-sm mt-0.5 truncate">{className}</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Date Banner */}
-                    <div className="bg-emerald-50 border-b border-emerald-200 px-4 sm:px-6 py-2 sm:py-3 flex-shrink-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                            <Calendar className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-700 flex-shrink-0" />
-                            <span className="text-xs sm:text-sm md:text-base font-semibold text-emerald-900 break-words">
-                                {new Date(currentDate).toLocaleDateString('en-US', {
-                                    weekday: 'long',
-                                    year: 'numeric',
-                                    month: 'long',
-                                    day: 'numeric'
-                                })}
-                            </span>
-                        </div>
-                    </div>
-
-                    {/* Notification */}
-                    {notification && (
-                        <div
-                            className={`px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-3 ${
-                                notification.type === 'success'
-                                    ? 'bg-emerald-50 border-b border-emerald-200'
-                                    : notification.type === 'error'
-                                    ? 'bg-rose-50 border-b border-rose-200'
-                                    : 'bg-blue-50 border-b border-blue-200'
-                            }`}
-                        >
-                            <div className="flex items-center gap-2 flex-1 min-w-0">
-                                {notification.type === 'success' && (
-                                    <CheckCircle className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-600 flex-shrink-0" />
-                                )}
-                                {notification.type === 'error' && (
-                                    <X className="w-4 h-4 sm:w-5 sm:h-5 text-rose-600 flex-shrink-0" />
-                                )}
-                                {notification.type === 'info' && (
-                                    <svg className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                    </svg>
-                                )}
-                                <span
-                                    className={`text-xs sm:text-sm font-medium truncate ${
-                                        notification.type === 'success'
-                                            ? 'text-emerald-800'
-                                            : notification.type === 'error'
-                                            ? 'text-rose-800'
-                                            : 'text-blue-800'
-                                    }`}
-                                >
-                                    {notification.message}
-                                </span>
-                            </div>
-                            <button
-                                onClick={() => setNotification(null)}
-                                className={`p-1 rounded-lg transition-colors flex-shrink-0 min-w-[32px] min-h-[32px] flex items-center justify-center ${
-                                    notification.type === 'success'
-                                        ? 'hover:bg-emerald-200'
-                                        : notification.type === 'error'
-                                        ? 'hover:bg-rose-200'
-                                        : 'hover:bg-blue-200'
-                                }`}
-                                aria-label="Close notification"
-                            >
-                                <X
-                                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
-                                        notification.type === 'success'
-                                            ? 'text-emerald-600'
-                                            : notification.type === 'error'
-                                            ? 'text-rose-600'
-                                            : 'text-blue-600'
-                                    }`}
-                                />
-                            </button>
-                        </div>
-                    )}
-
-                    {/* Main Content */}
-                    <div className="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6">
-                        {!isActive ? (
-                            // Setup Screen
-                            <div className="space-y-4 sm:space-y-6">
-                                <div className="text-center">
-                                    <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 bg-emerald-100 rounded-full flex items-center justify-center mx-auto mb-3 sm:mb-4">
-                                        <QrCode className="w-8 h-8 sm:w-10 sm:h-10 md:w-12 md:h-12 text-emerald-600" />
-                                    </div>
-                                    <h3 className="text-base sm:text-lg md:text-xl font-bold text-slate-900 mb-1.5 sm:mb-2">
-                                        Start QR Attendance
-                                    </h3>
-                                    <p className="text-xs sm:text-sm md:text-base text-slate-600 px-2">
-                                        Students will scan the QR code to mark their attendance
-                                    </p>
-                                </div>
-
-                                <div className="bg-slate-50 rounded-lg sm:rounded-xl p-3 sm:p-4 md:p-6">
-                                    <label className="block text-xs sm:text-sm font-semibold text-slate-700 mb-2 sm:mb-3">
-                                        QR Code Rotation Interval
-                                    </label>
-                                    <div className="flex items-center gap-2 sm:gap-4">
-                                        <input
-                                            type="range"
-                                            min="3"
-                                            max="30"
-                                            value={rotationInterval}
-                                            onChange={(e) => {
-                                                const newInterval = Number(e.target.value);
-                                                setRotationInterval(newInterval);
-                                                setTimeLeft(newInterval);
-                                            }}
-                                            className="flex-1 h-2 sm:h-2.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-emerald-600"
-                                        />
-                                        <div className="flex items-center gap-1.5 sm:gap-2 bg-white px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg border-2 border-emerald-500 flex-shrink-0 min-w-[60px] sm:min-w-[70px]">
-                                            <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 flex-shrink-0" />
-                                            <span className="font-bold text-emerald-900 text-sm sm:text-base whitespace-nowrap">{rotationInterval}s</span>
-                                        </div>
-                                    </div>
-                                    <p className="text-[10px] sm:text-xs text-slate-500 mt-2 sm:mt-3">
-                                        The QR code will change every {rotationInterval} seconds for security
-                                    </p>
-                                </div>
-
-                                <button
-                                    onClick={startSession}
-                                    className="w-full px-4 sm:px-6 md:px-8 py-2.5 sm:py-3 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-sm sm:text-base font-semibold rounded-lg sm:rounded-xl hover:shadow-lg transition-all cursor-pointer flex items-center justify-center gap-2"
-                                >
-                                    <Zap className="w-4 h-4 sm:w-5 sm:h-5" />
-                                    Start QR Session
-                                </button>
-                                <button
-                                    onClick={onClose}
-                                    className="w-full px-4 sm:px-6 md:px-8 py-2.5 sm:py-3 bg-rose-600 hover:bg-rose-700 text-white text-sm sm:text-base font-semibold rounded-lg sm:rounded-xl hover:shadow-lg transition-all cursor-pointer flex items-center justify-center gap-2">
-                                    <X className="w-5 h-5 md:w-6 md:h-6 text-white group-hover:rotate-90 transition-transform duration-200" /> 
-                                    Cancel
-                                </button>
-                            </div>
-                        ) : (
-                            // Active Session Screen
-                            <div className="space-y-3 sm:space-y-4 md:space-y-6">
-                                <div className="bg-emerald-50 border border-emerald-200 rounded-lg sm:rounded-xl p-3 sm:p-4">
-                                    <div className="flex items-center gap-1.5 sm:gap-2 mb-1">
-                                        <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-700" />
-                                        <span className="text-[10px] sm:text-xs font-semibold text-emerald-700 uppercase">
-                                            Active Session #{sessionNumber}
-                                        </span>
-                                    </div>
-                                    <p className="text-sm sm:text-base md:text-lg font-bold text-emerald-900 truncate">
-                                        QR Attendance for {new Date(currentDate).toLocaleDateString()}
-                                    </p>
-                                </div>
-
-                                {/* Stats Grid */}
-                                <div className="grid grid-cols-3 gap-2 sm:gap-3 md:gap-4">
-                                    <div className="bg-emerald-50 rounded-lg sm:rounded-xl p-2 sm:p-3 md:p-4 border border-emerald-200">
-                                        <div className="flex items-center gap-1 sm:gap-1.5 mb-1">
-                                            <CheckCircle className="w-3 h-3 sm:w-4 sm:h-4 text-emerald-600" />
-                                            <span className="text-[9px] sm:text-[10px] md:text-xs font-semibold text-emerald-700 uppercase">
-                                                Scanned
-                                            </span>
-                                        </div>
-                                        <p className="text-xl sm:text-2xl md:text-3xl font-bold text-emerald-900">{scannedCount}</p>
-                                    </div>
-
-                                    <div className="bg-slate-50 rounded-lg sm:rounded-xl p-2 sm:p-3 md:p-4 border border-slate-200">
-                                        <div className="flex items-center gap-1 sm:gap-1.5 mb-1">
-                                            <Users className="w-3 h-3 sm:w-4 sm:h-4 text-slate-600" />
-                                            <span className="text-[9px] sm:text-[10px] md:text-xs font-semibold text-slate-700 uppercase">
-                                                Total
-                                            </span>
-                                        </div>
-                                        <p className="text-xl sm:text-2xl md:text-3xl font-bold text-slate-900">{totalStudents}</p>
-                                    </div>
-
-                                    <div className="bg-blue-50 rounded-lg sm:rounded-xl p-2 sm:p-3 md:p-4 border border-blue-200">
-                                        <div className="flex items-center gap-1 sm:gap-1.5 mb-1">
-                                            <Clock className="w-3 h-3 sm:w-4 sm:h-4 text-blue-600" />
-                                            <span className="text-[9px] sm:text-[10px] md:text-xs font-semibold text-blue-700 uppercase">
-                                                Next
-                                            </span>
-                                        </div>
-                                        <p className="text-xl sm:text-2xl md:text-3xl font-bold text-blue-900">{timeLeft}s</p>
-                                    </div>
-                                </div>
-
-                                {/* QR Code Display */}
-                                <div className="bg-gradient-to-br from-emerald-50 to-teal-50 rounded-lg sm:rounded-xl md:rounded-2xl p-3 sm:p-4 md:p-6 text-center border-2 border-emerald-200">
-                                    <div className="relative inline-block max-w-full">
-                                        <div className="bg-white p-3 sm:p-4 md:p-6 rounded-lg sm:rounded-xl shadow-lg">
-                                            {qrCodeUrl && (
-                                                <img 
-                                                    src={qrCodeUrl} 
-                                                    alt="QR Code" 
-                                                    className="w-full max-w-[160px] sm:max-w-[224px] md:max-w-[256px] h-auto mx-auto"
-                                                />
-                                            )}
-                                        </div>
-                                        
-                                        <button
-                                            onClick={() => setIsZoomed(true)}
-                                            className="absolute -top-2 -right-2 sm:-top-3 sm:-right-3 p-2 sm:p-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-full shadow-lg hover:shadow-xl transition-all min-w-[36px] min-h-[36px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center group"
-                                            title="Enlarge QR Code"
-                                        >
-                                            <Maximize2 className="w-4 h-4 sm:w-5 sm:h-5 group-hover:scale-110 transition-transform" />
-                                        </button>
-                                    </div>
-                                    
-                                    <p className="text-[10px] sm:text-xs text-emerald-700 mt-2 sm:mt-3 font-medium">
-                                        💡 Click zoom button to view full-screen QR code
-                                    </p>
-                                </div>
-
-                                {/* Instructions */}
-                                <div className="bg-blue-50 border border-blue-200 rounded-lg sm:rounded-xl p-2.5 sm:p-3 md:p-4">
-                                    <h4 className="font-semibold text-blue-900 text-xs sm:text-sm mb-1.5 sm:mb-2">
-                                        📱 Instructions for Students
-                                    </h4>
-                                    <ol className="text-[10px] sm:text-xs text-blue-800 space-y-0.5 sm:space-y-1 list-decimal list-inside">
-                                        <li>Tap &quot;Scan QR Code&quot; in student dashboard</li>
-                                        <li>Select this class from the list</li>
-                                        <li>Point camera at QR code above</li>
-                                        <li>Hold steady until scanned ✅</li>
-                                        <li>Attendance marked automatically</li>
-                                    </ol>
-                                </div>
-
-                                {/* Stop Button */}
-                                <button
-                                    onClick={stopSession}
-                                    disabled={isStopping}
-                                    className="w-full px-4 sm:px-6 py-2.5 sm:py-3 bg-rose-600 hover:bg-rose-700 text-white text-sm sm:text-base font-semibold rounded-lg sm:rounded-xl shadow-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                                >
-                                    {isStopping ? (
-                                        <>
-                                            <div className="w-4 h-4 sm:w-5 sm:h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                            <span className="text-xs sm:text-sm md:text-base">Stopping Session...</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <X className="w-4 h-4 sm:w-5 sm:h-5" />
-                                            <span className="text-xs sm:text-sm md:text-base">Stop Session & Mark Absent</span>
-                                        </>
-                                    )}
-                                </button>
-
-                                <p className="text-[10px] sm:text-xs text-center text-slate-500">
-                                    ⏰ Students who haven&apos;t scanned will be automatically marked as Absent
-                                </p>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            </div>
-
-            {/* Fullscreen Zoom Modal */}
-            {isZoomed && qrCodeUrl && (
-                <div 
-                    className="fixed inset-0 bg-gradient-to-br from-teal-800 via-emerald-800 to-teal-900 flex flex-col z-[60]"
-                    onClick={() => setIsZoomed(false)}
-                >
-                    <div className="flex items-center justify-between px-3 sm:px-4 md:px-6 py-3 sm:py-4 flex-shrink-0">
-                        <div className="flex items-center gap-1.5 sm:gap-2">
-                            <div className="w-2 h-2 sm:w-2.5 sm:h-2.5 bg-emerald-400 rounded-full animate-pulse"></div>
-                            <span className="text-white font-semibold text-xs sm:text-sm md:text-base">
-                                QR Code Active
-                            </span>
-                        </div>
-                        
-                        <div className="flex items-center gap-2 sm:gap-3 md:gap-4">
-                            <div className="bg-blue-600 text-white px-3 sm:px-4 md:px-5 py-1.5 sm:py-2 rounded-full shadow-lg">
-                                <div className="flex items-center gap-1.5 sm:gap-2">
-                                    <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 md:w-5 md:h-5 flex-shrink-0" />
-                                    <span className="text-sm sm:text-base md:text-lg font-bold">{timeLeft}</span>
-                                    <span className="text-xs sm:text-sm opacity-90 hidden sm:inline">sec</span>
-                                </div>
-                            </div>
-
-                            <button
-                                onClick={() => setIsZoomed(false)}
-                                className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 md:px-4 py-1.5 sm:py-2 md:py-2.5 bg-white/10 hover:bg-white/20 backdrop-blur-sm text-white rounded-lg transition-all border border-white/20"
-                            >
-                                <X className="w-4 h-4 sm:w-5 sm:h-5" />
-                                <span className="text-xs sm:text-sm font-medium">Close</span>
-                            </button>
-                        </div>
-                    </div>
-
-                    <div 
-                        className="flex-1 flex flex-col items-center justify-center px-3 sm:px-4 md:px-6 py-4 sm:py-6 overflow-y-auto"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-3 sm:p-4 md:p-5 lg:p-6 shadow-2xl max-w-full">
-                            <img 
-                                src={qrCodeUrl} 
-                                alt="QR Code" 
-                                className="w-[240px] h-[240px] sm:w-[300px] sm:h-[300px] md:w-[380px] md:h-[380px] lg:w-[460px] lg:h-[460px] xl:w-[520px] xl:h-[520px] mx-auto"
-                            />
-                        </div>
-                    </div>
-
-                    <div className="text-center pb-3 sm:pb-4 md:pb-5 lg:pb-6 flex-shrink-0">
-                        <p className="text-[10px] sm:text-xs md:text-sm text-white/70">
-                            Tap anywhere outside the QR code to close • Press ESC to exit
-                        </p>
-                    </div>
-                </div>
-            )}
-        </>
-    );
+    const togglePause = async () => {
+      setPausing(true);
+      try {
+        const result = await authRequest<{session:{paused:boolean;current_code:string;code_generated_at:string}}>('/qr/pause-session', {method:'POST',body:JSON.stringify({class_id:String(classId),date:currentDate,paused:!paused})});
+        setPaused(result.session.paused);
+        if (!result.session.paused) { setCurrentCode(result.session.current_code); lastRotationTimeRef.current=Date.now(); await generateQRCode(result.session.current_code); }
+      } catch(error) { showNotification('error',error instanceof Error?error.message:'Unable to update the session.'); }
+      finally { setPausing(false); }
+    };
+    const endedSessionView = <>
+      <div className="classroom-qr-completed"><Square size={35}/><div><strong>This session has ended</strong><span>The QR code is no longer active. Review the attendance sheet for the saved results.</span></div></div>
+      <footer><button onClick={onClose}><FileDown size={16}/>View attendance</button><button className="primary" onClick={()=>void startSession()} disabled={starting}><Play size={15}/>{starting?'Starting…':'Start new session'}</button></footer>
+    </>;
+    const arrivedStudents = arrivals.map(id => students.find(row => String(row.id) === String(id))).filter((row): row is NonNullable<typeof row> => !!row);
+    const scanTime = (identifier:number) => {const entry=scanLog.find(row=>String(row.student_record_id)===String(identifier));return entry?new Date(entry.scanned_at).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';};
+    const dateLabel = new Date(currentDate+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'});
+    const timeLabel = (value:string) => value ? new Date(value).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'}) : '—';
+    const exportLog = () => {
+      if (!exportsAllowed) return;
+      const cell=(value:string)=>`"${(/^[\s]*[=+@\-]/.test(value)?"'":"")+value.replaceAll('"','""')}"`;
+      const csv=[['Student name','Roll number','Scan time','Status'],...arrivedStudents.map(row=>[row.name,row.rollNo,scanTime(row.id),'Present'])].map(row=>row.map(cell).join(',')).join('\r\n');
+      const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));const link=document.createElement('a');link.href=url;link.download='qr-attendance-log.csv';link.click();URL.revokeObjectURL(url);
+    };
+    return <ModalLayer onClose={onClose} labelledBy="qr-session-title"><div className="classroom-qr-overlay">
+      <header className="classroom-qr-title"><div><h2 id="qr-session-title">{completed?'Session completed':endedElsewhere?'Session ended':isActive?'Live attendance session':'Start QR attendance'}</h2><p>{completed?'Attendance session has ended successfully.':endedElsewhere?'The session ended in another window. Your saved attendance is ready to review.':'Students can scan this QR to mark their attendance.'}</p></div><button onClick={onClose} aria-label={isActive?'Close live session display':'Close QR attendance'}><X size={20}/></button></header>
+      {notification&&<div className={`classroom-qr-notice ${notification.type}`} role={notification.type==='error'?'alert':'status'}><CheckCircle size={17}/><span>{notification.message}</span><button aria-label="Dismiss notification" onClick={()=>setNotification(null)}><X size={15}/></button></div>}
+      <div className="classroom-qr-grid"><section className="classroom-qr-card"><div className="classroom-qr-class"><h3>{className}</h3><span>Session {sessionNumber}</span></div><p className="classroom-muted">{dateLabel}{startedAt&&` · Started ${timeLabel(startedAt)}`}</p>
+        {completed?<><div className="classroom-qr-completed"><CheckCircle size={35}/><div><strong>Session completed successfully</strong><span>All attendance data has been recorded.</span></div></div><div className="classroom-qr-summary"><div><strong>{completed.present}</strong><span>Present</span><Users size={22}/></div><div><strong>{completed.absent}</strong><span>Absent</span><Users size={22}/></div></div><dl className="classroom-qr-times"><div><dt>Start time</dt><dd>{timeLabel(startedAt)}</dd></div><div><dt>End time</dt><dd>{timeLabel(endedAt)}</dd></div><div><dt>Total students</dt><dd>{totalStudents}</dd></div></dl><footer><button onClick={onClose}><FileDown size={16}/>View attendance</button><button className="primary" onClick={()=>void startSession()} disabled={starting}><Play size={15}/>{starting?'Starting…':'Start new session'}</button></footer></>:endedElsewhere?endedSessionView:isActive?<><div className="classroom-qr-display"><div className="classroom-qr-image">{paused?<div className="classroom-qr-paused"><Pause size={40}/><strong>Session paused</strong><span>Students cannot scan until you resume.</span></div>:qrCodeUrl&&<Image src={qrCodeUrl} width={400} height={400} unoptimized alt="Live classroom attendance QR code"/>}<button disabled={paused} onClick={()=>setIsZoomed(true)} aria-label="Enlarge QR code"><Maximize2 size={15}/></button></div><div className="classroom-qr-live-stats"><div><span>{paused?'Code paused':'Rotating code in'}</span><strong>{paused?'Paused':`00:${String(timeLeft).padStart(2,'0')}`}</strong><RefreshCw size={17}/></div><div><strong>{scannedCount} / {totalStudents}</strong><span>students checked in</span><progress max={Math.max(1,totalStudents)} value={scannedCount}/></div></div></div><div className="classroom-qr-trust"><ShieldCheck size={16}/><span>Only enrolled students using a trusted device can scan this code.</span></div><footer><button onClick={()=>void togglePause()} disabled={pausing}>{paused?<Play size={14}/>:<Pause size={14}/>} {pausing?'Updating…':paused?'Resume session':'Pause session'}</button><button className="danger" onClick={()=>void stopSession()} disabled={isStopping}><Square size={14}/>{isStopping?'Ending session…':'End session'}</button></footer></>:<div className="classroom-qr-setup"><QrCode size={45}/><h4>Ready for your class?</h4><p>Choose how often your QR code changes, then start the session.</p><label>QR rotation interval<div><input type="range" min="3" max="30" value={rotationInterval} onChange={event=>{setRotationInterval(Number(event.target.value));setTimeLeft(Number(event.target.value));}}/><span><Clock size={15}/>{rotationInterval}s</span></div></label><button className="primary" onClick={()=>void startSession()} disabled={starting||restoring}><Play size={15}/>{restoring?'Checking saved session…':starting?'Starting…':'Start live session'}</button><p className="classroom-muted">When the session ends, enrolled students who did not scan are marked absent.</p></div>}
+      </section><section className="classroom-qr-card classroom-qr-log"><header><h3>{completed?'Scan log':endedElsewhere?'Last observed arrivals':'Live student arrivals'} ({scannedCount})</h3><button onClick={exportLog} disabled={!exportsAllowed||!arrivedStudents.length} title={exportsAllowed?'Export scan log':'Exports are disabled by your institution'}>Export</button></header><div className="classroom-qr-log-table"><table><thead><tr><th>#</th><th>Student name</th><th>Roll no.</th><th>Scan time</th><th>Status</th></tr></thead><tbody>{arrivedStudents.map((row,index)=><tr key={row.id}><td>{index+1}</td><td>{row.name}</td><td>{row.rollNo||'—'}</td><td>{scanTime(row.id)}</td><td><span>Present</span></td></tr>)}</tbody></table></div>{!arrivedStudents.length&&<div className="classroom-qr-log-empty"><Users size={25}/><h4>{completed?'No QR scans recorded':endedElsewhere?'No arrivals observed':'Waiting for students'}</h4><p>{completed||endedElsewhere?'View the attendance sheet for the completed session.':'Student arrivals will appear here as their attendance is recorded.'}</p></div>}</section></div>
+      {isZoomed&&<ModalLayer onClose={()=>setIsZoomed(false)} label="Enlarged classroom QR code"><div className="classroom-qr-zoom"><button aria-label="Close enlarged QR code" onClick={()=>setIsZoomed(false)}><X size={25}/></button><h3>{className}</h3>{qrCodeUrl&&<Image width={600} height={600} src={qrCodeUrl} unoptimized alt="Enlarged live attendance QR code"/>}<p>Scan the current QR code to mark your attendance.</p></div></ModalLayer>}
+    </div></ModalLayer>;
 };

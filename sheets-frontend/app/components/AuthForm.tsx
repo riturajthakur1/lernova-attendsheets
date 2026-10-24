@@ -1,722 +1,88 @@
 'use client';
+import React, { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { ArrowLeft, ArrowRight, Building2, CalendarDays, ChartNoAxesColumnIncreasing, CheckCircle2, Eye, EyeOff, GraduationCap, LockKeyhole, Mail, ShieldCheck, Smartphone, UsersRound, Zap } from 'lucide-react';
+import { ApiError, AuthSession, authRequest, dashboardPath, SignupDetails, useAuth } from '@/lib/auth-context-email';
+import { getDeviceFingerprint } from '@/lib/deviceFingerprint';
+import { LernovaBrand } from './PublicChrome';
+import './lernova-public.css';
 
-import React, { useState } from 'react';
-import { Mail, Lock, Eye, EyeOff, UserPlus, LogIn, GraduationCap, Users, CheckCircle, Loader2, Shield } from 'lucide-react';
-import { useAuth } from '@/lib/auth-context-email';
-import { PasswordResetModal } from './PasswordResetModal';
-import { DeviceRequestModal } from './DeviceRequestModal';
-import type { DeviceInfo } from '@/lib/deviceFingerprint';
-
-interface AuthFormProps {
-  onModeChange?: (isSignUp: boolean) => void;
-  setShowVerification: (show: boolean) => void;
-  setVerificationEmail: (email: string) => void;
+type Mode = 'login' | 'signup' | 'verify' | 'reset' | 'reset-code';
+type Role = 'teacher' | 'student' | 'admin' | 'hod' | 'owner';
+interface CodeResult { valid: boolean; kind: string; name: string; teacher_name?: string; institution_name?: string }
+interface Approver { id:string; name:string; email:string; role:string }
+function CampusIllustration(){return <svg className="auth-campus" viewBox="0 0 480 230" fill="none" aria-hidden="true"><path d="M0 174C70 127 112 159 176 139c107-34 198-4 304 28v63H0z" fill="#167765"/><path d="M0 203c105-54 164-28 225-11s134-10 255-28v66H0z" fill="#145c50"/><g fill="#278e78"><ellipse cx="42" cy="136" rx="20" ry="43"/><ellipse cx="82" cy="157" rx="18" ry="38"/><ellipse cx="424" cy="146" rx="25" ry="48"/><ellipse cx="461" cy="161" rx="19" ry="38"/></g><g stroke="#105a4d" strokeWidth="5"><path d="M42 154v59m40-43v42m342-48v45m37-33v39"/></g><path d="M108 127h265v77H108z" fill="#6ab8a3"/><path d="M190 102h99v102h-99z" fill="#9ed3bd"/><path d="M177 104l63-49 62 49z" fill="#69b8a4"/><path d="M187 104l53-39 53 39z" fill="#b6e0c8"/><path d="M239 29v32" stroke="#2a9b81" strokeWidth="4"/><path d="M241 30h24v14h-24z" fill="#4cb79b"/><g fill="#277c6b"><path d="M121 140h17v20h-17zm30 0h17v20h-17zm163 0h17v20h-17zm29 0h17v20h-17zM121 171h17v20h-17zm30 0h17v20h-17zm163 0h17v20h-17zm29 0h17v20h-17zM203 127h16v22h-16zm58 0h16v22h-16zM203 161h16v23h-16zm58 0h16v23h-16z"/><path d="M228 170a12 12 0 0124 0v34h-24z"/></g><circle cx="240" cy="102" r="12" fill="#e3efcf"/><path d="M240 94v9h7" stroke="#287f6a" strokeWidth="2"/><path d="M95 204h290v9H95z" fill="#b4d8bd"/><path d="M40 62c0-20 31-23 38-5 16-6 29 5 27 15H25c0-8 7-13 15-10zm334-14c4-19 31-20 35-2 16-4 28 5 28 16h-78c-1-9 6-15 15-14z" fill="#2a6b60" opacity=".7"/></svg>}
+function OtpFields(){const[digits,setDigits]=useState(['','','','','','']);const refs=useRef<(HTMLInputElement|null)[]>([]);return <div className="auth-otp"><input type="hidden" name="code" value={digits.join('')}/>{digits.map((digit,index)=><input key={index} ref={node=>{refs.current[index]=node}} aria-label={`Verification digit ${index+1}`} value={digit} inputMode="numeric" autoComplete={index===0?'one-time-code':'off'} pattern="[0-9]" maxLength={1} required onChange={e=>{const value=e.target.value.replace(/\D/g,'').slice(-1);setDigits(current=>current.map((item,i)=>i===index?value:item));if(value&&index<5)refs.current[index+1]?.focus()}} onKeyDown={e=>{if(e.key==='Backspace'&&!digit&&index>0)refs.current[index-1]?.focus()}} onPaste={e=>{const value=e.clipboardData.getData('text').replace(/\D/g,'').slice(0,6);if(value){e.preventDefault();setDigits(Array.from({length:6},(_,i)=>value[i]||''));refs.current[Math.min(value.length,5)]?.focus()}}}/> )}</div>}
+function PasswordField({label='Password',name='password',signup=false}:{label?:string;name?:string;signup?:boolean}){const[shown,setShown]=useState(false);return <label className="ln-field">{label}<span className="auth-password"><LockKeyhole className="auth-input-icon" size={16}/><input name={name} type={shown?'text':'password'} autoComplete={signup?'new-password':'current-password'} minLength={signup?10:1} maxLength={128} required/><button type="button" aria-label={shown?'Hide password':'Show password'} onClick={()=>setShown(!shown)}>{shown?<EyeOff size={17}/>:<Eye size={17}/>}</button></span>{signup&&<span className="ln-field-hint">Use at least 10 characters. A unique passphrase works well.</span>}</label>}
+export function AuthExperience({institutionSetup=false,platform=false}:{institutionSetup?:boolean;platform?:boolean}){
+ const router=useRouter();const params=useSearchParams();const auth=useAuth();
+ const[mode,setMode]=useState<Mode>(!platform&&(institutionSetup||params.get('mode')==='signup')?'signup':'login');
+ const[role,setRole]=useState<Role>(institutionSetup?'owner':params.get('role')==='student'?'student':params.get('role')==='hod'?'hod':params.get('role')==='admin'?'admin':'teacher');
+ const[join,setJoin]=useState(params.get('join')==='true'||params.get('role')==='hod');const[code,setCode]=useState(params.get('code')||'');
+ const[batchCode,setBatchCode]=useState('');const[ageBand,setAgeBand]=useState('');
+ const instituteStudent=join&&role==='student';
+ const[verified,setVerified]=useState<CodeResult|null>(null);const[codeBusy,setCodeBusy]=useState(false);const[busy,setBusy]=useState(false);
+ const[error,setError]=useState('');const[success,setSuccess]=useState('');const[email,setEmail]=useState('');const[resetEmail,setResetEmail]=useState('');
+ const[country,setCountry]=useState('India');const[instituteType,setInstituteType]=useState('College');
+ const[resendWait,setResendWait]=useState(0);const pendingDevice=!!auth.user?.device_pending;
+ const[approvers,setApprovers]=useState<Approver[]>([]);const[approverLoading,setApproverLoading]=useState(true);const[deviceSent,setDeviceSent]=useState(false);const[approverSearch,setApproverSearch]=useState('');
+ const isSignup=mode==='signup';const needsCode=isSignup&&!institutionSetup&&(join||role==='student'||role==='hod');
+ useEffect(()=>{if(auth.user&&!auth.user.device_pending&&!auth.loading)router.replace(dashboardPath(auth.user.role));},[auth.user,auth.loading,router]);
+ useEffect(()=>{if(resendWait<=0)return;const timer=setTimeout(()=>setResendWait(resendWait-1),1000);return()=>clearTimeout(timer)},[resendWait]);
+ useEffect(()=>{if(!pendingDevice)return;let active=true;authRequest<{approvers:Approver[]}>('/enterprise/device-approvers').then(data=>{if(active)setApprovers(data.approvers)}).catch(err=>{if(active)setError(err.message)}).finally(()=>{if(active)setApproverLoading(false)});return()=>{active=false}},[pendingDevice]);
+ const changeMode=(next:Mode)=>{setMode(next);setError('');setSuccess('');};
+ const changeRole=(next:Role)=>{setRole(next);setVerified(null);setError('');};
+ async function verifyCode(){setCodeBusy(true);setError('');setVerified(null);try{setVerified(await authRequest<CodeResult>('/enterprise/auth/code',{method:'POST',body:JSON.stringify(instituteStudent?{department_code:code.trim(),batch_code:batchCode.trim(),role}:{code:code.trim(),role})},false))}catch(err){setError(err instanceof Error?err.message:'Unable to verify this code.')}finally{setCodeBusy(false)}}
+ async function submit(e:React.FormEvent<HTMLFormElement>){e.preventDefault();setBusy(true);setError('');setSuccess('');const data=new FormData(e.currentTarget);const input=(name:string)=>String(data.get(name)||'').trim();const password=String(data.get('password')||'');
+  try{
+   if(mode==='verify'){const result=await auth.verifyEmail(email,input('code'));if(!result.success)throw new Error(result.message);router.replace(dashboardPath(result.role));return;}
+   if(mode==='reset'){const target=input('email');const result=await auth.requestPasswordReset(target);if(!result.success)throw new Error(result.message);setResetEmail(target);setMode('reset-code');setSuccess(result.message);return;}
+   if(mode==='reset-code'){if(password!==String(data.get('confirm_password')))throw new Error('The passwords do not match.');const result=await auth.resetPassword(resetEmail,input('code'),password);if(!result.success)throw new Error(result.message);setMode('login');setSuccess(result.message);return;}
+   if(isSignup){
+    if(password!==String(data.get('confirm_password')))throw new Error('The passwords do not match.');
+    if(needsCode&&!verified)throw new Error('Verify your code before creating an account.');
+    const details:SignupDetails={};if(role==='student'){if(!ageBand)throw new Error('Select your age group.');details.age_band=ageBand;if(ageBand==='under18')details.guardian_email=input('guardian_email');}if(needsCode){if(instituteStudent){details.department_code=code.trim();details.batch_code=batchCode.trim();}else details.join_code=code.trim();}
+    const profile:Record<string,unknown>={};for(const field of ['phone','roll_number','admission_number','year','section','course','designation','employee_id'])if(input(field))profile[field]=input(field);details.profile=profile;
+    if(institutionSetup)details.institution_details={name:input('institution_name'),type:instituteType,address:[input('address'),input('city'),input('state'),input('postal_code'),country==='Other'?input('other_country'):country].filter(Boolean).join(', '),...(input('institution_phone')?{phone:input('institution_phone')}:{})};
+    const result=await auth.signup(input('email'),password,input('name'),institutionSetup?'owner':role,details);if(!result.success)throw new Error(result.message);setEmail(input('email'));setMode('verify');setResendWait(30);return;
+   }
+   const device=role==='student'?await getDeviceFingerprint():null;
+   const session=await authRequest<AuthSession>(platform?'/super-admin/login':'/enterprise/auth/login',{method:'POST',body:JSON.stringify({email:input('email'),password,role:platform?'super_admin':role,remember_me:data.get('remember')==='on',...(device?{device_id:device.id,device_info:device}:{})})},false);
+   auth.acceptSession(session,data.get('remember')==='on');if(session.device_pending){setApproverLoading(true);return;}router.replace(dashboardPath(session.user.role));
+  }catch(err){setError(err instanceof ApiError?err.message:err instanceof Error?err.message:'Unable to complete your request.')}finally{setBusy(false)}
+ }
+ async function resend(){setBusy(true);setError('');try{const result=await auth.resendVerificationCode(email);if(!result.success)throw new Error(result.message);setSuccess(result.message);setResendWait(60)}catch(err){setError(err instanceof Error?err.message:'Unable to resend the code.')}finally{setBusy(false)}}
+ async function deviceRequest(e:React.FormEvent<HTMLFormElement>){e.preventDefault();const data=new FormData(e.currentTarget);setBusy(true);setError('');try{const info=await getDeviceFingerprint();await authRequest('/enterprise/devices/request',{method:'POST',body:JSON.stringify({approver_id:data.get('approver'),reason:String(data.get('reason')).trim(),device_id:info.id,device_info:info})});setDeviceSent(true)}catch(err){setError(err instanceof Error?err.message:'Unable to send this request.')}finally{setBusy(false)}}
+ async function leaveDevice(){setBusy(true);setError('');try{await auth.logout();setApproverLoading(true);setDeviceSent(false);setMode('login');setSuccess('Sign in again after your device is approved.')}catch(err){setError(err instanceof Error?err.message:'Unable to sign out. Try again.')}finally{setBusy(false)}}
+ const title=pendingDevice?'Approve your new device':mode==='verify'?'Check your inbox':mode==='reset'?'Forgot your password?':mode==='reset-code'?'Choose a new password':institutionSetup?'Create your institution':isSignup?(join?'Join your learning community':'Create your account'):platform?'Platform administrator sign in':role==='admin'?'Sign in to your institution':'Welcome back';
+ const codePanel=<> {needsCode&&<div className="auth-notice"><div className="auth-code-row"><label className="ln-field">{role==='hod'?'Owner-issued invitation code':instituteStudent?'Department Code':join?'Institute or department code':'Teacher code'}<input value={code} onChange={e=>{setCode(e.target.value);setVerified(null)}} maxLength={60} autoComplete="off" placeholder="Enter your code" disabled={busy||codeBusy}/></label>{instituteStudent&&<label className="ln-field">Batch Code<input value={batchCode} onChange={e=>{setBatchCode(e.target.value);setVerified(null)}} maxLength={60} autoComplete="off" placeholder="Enter Batch Code" disabled={busy||codeBusy}/></label>}<button type="button" className="ln-btn" onClick={verifyCode} disabled={busy||codeBusy||code.trim().length<4||(instituteStudent&&batchCode.trim().length<4)}>{codeBusy?'Checking…':'Verify code'}</button></div>{verified?<div className="ln-alert success" role="status" style={{marginTop:10}}><CheckCircle2 size={16} style={{display:'inline',marginRight:6}}/>{verified.institution_name||verified.teacher_name||verified.name}<span style={{display:'block',fontSize:11,marginTop:3}}>{role==='hod'?'Owner invitation verified. Your access is assigned by this invitation.':instituteStudent?'Department and batch verified. Your classes will be joined automatically.':'Code verified. Your account will be linked to this community.'}</span></div>:<p className="ln-field-hint" style={{marginTop:8}}>{role==='hod'?'Department admins need an invitation issued by the institution owner. Use the email that received your invitation.':instituteStudent?'Ask your administrator for your Department and Batch codes. All matching course classes will be added automatically.':join?'Use the code shared by your existing institution. This does not create a new institution.':'Ask your individual teacher for their Teacher Code. You can join classes after verification.'}</p>}</div>} </>;
+ const signupBenefits=isSignup||mode==='verify';
+ return <div className={`auth-shell ${isSignup?'auth-signup':''} ${mode==='verify'?'auth-verification':''} ${role==='admin'?'auth-admin':''}`}><div className="auth-wrap"><aside className="auth-brand-panel"><div><LernovaBrand/><h1>{mode==='verify'?<>One more step<br/>{' '}towards seamless<br/>{' '}<span>attendance</span></>:mode==='reset'||mode==='reset-code'?<>Reset your<br/>{' '}<span>password</span></>:role==='admin'?<>Smarter attendance<br/>{' '}for <span>brighter learning</span></>:signupBenefits?<>Start your<br/>{' '}learning journey<br/>{' '}<span>with Lernova</span></>:<>Simpler <br/>{' '}Attendance<br/>{' '}<span>Brighter Learning</span></>}</h1><p>{mode==='verify'?"We’ve sent a verification code to your email. This helps keep your account secure.":signupBenefits?'Create your account to mark attendance, track progress and be part of a more organised learning experience.':role==='admin'?'Simple. Accurate. Built for institutions and departments.':'Trusted by teachers and institutions across India to make classroom attendance simple, secure and meaningful.'}</p><div className="auth-benefits">{(mode==='verify'?[{icon:ShieldCheck,title:'Secure account',body:'Keep your information safe'},{icon:Zap,title:'Quick setup',body:'Get started in seconds'},{icon:UsersRound,title:'Ready to learn',body:'Join your classes and mark attendance'}]:signupBenefits?[{icon:UsersRound,title:'For teachers',body:'Create your own classes on Free or Teacher Pro.'},{icon:GraduationCap,title:'For students',body:'Link with a Teacher Code, then join classes with Class Codes.'},{icon:Building2,title:'For institutions',body:'A scalable solution for colleges and schools.'}]:[{icon:CalendarDays,title:'Save time',body:'Quick and reliable attendance for everyday classes'},{icon:ChartNoAxesColumnIncreasing,title:'Stay organised',body:'Clear records and insightful reports'},{icon:UsersRound,title:'Empower learning',body:'More time for what matters most'}]).map(item=><div className="auth-benefit" key={item.title}><span className="auth-benefit-icon"><item.icon size={23}/></span><div><strong>{item.title}</strong><small>{item.body}</small></div></div>)}</div></div><CampusIllustration/></aside><section className="auth-content" aria-labelledby="auth-title"><Link href="/" className="ln-back"><ArrowLeft size={14}/>Back to Lernova</Link><h2 id="auth-title">{title}</h2><p className="auth-description">{pendingDevice?'Your account is verified. A teacher or department admin must approve this device before you can open your workspace.':mode==='verify'?`Enter the six-digit code sent to ${email}.`:mode==='reset'?'Enter your account email to request a reset code.':mode==='reset-code'?`Enter the reset code sent to ${resetEmail}.`:institutionSetup?'Set up your institution and its owner account.':isSignup?'Choose how you want to get started.':role==='admin'?'For institution owners and department admins (HODs).':'Sign in to your Lernova Attendsheets account.'}</p>
+ {error&&<div className="ln-alert" role="alert" style={{marginBottom:16}}>{error}</div>}{success&&<div className="ln-alert success" role="status" style={{marginBottom:16}}>{success}</div>}{auth.sessionError&&!error&&<div className="ln-alert info" role="status" style={{marginBottom:16}}>{auth.sessionError}</div>}
+ {pendingDevice?<>{deviceSent?<div className="ln-alert success" role="status"><CheckCircle2 size={22} style={{marginBottom:10}}/>Your request is pending review. Once approved, sign in again from this device.</div>:<form className="ln-form" onSubmit={deviceRequest}><label className="ln-field">Find your approver<input value={approverSearch} onChange={e=>setApproverSearch(e.target.value)} placeholder="Search by name or email" maxLength={120}/></label><label className="ln-field">Teacher or department admin<select name="approver" required disabled={busy||approverLoading}><option value="">{approverLoading?'Loading eligible approvers…':'Select an approver'}</option>{approvers.filter(p=>(p.name+' '+p.email).toLowerCase().includes(approverSearch.toLowerCase())).map(p=><option key={p.id} value={p.id}>{p.name} · {p.email}</option>)}</select></label>{!approverLoading&&approvers.length===0&&<p className="ln-alert info">No eligible approver is linked to your account. Contact your institution or the teacher you joined.</p>}<label className="ln-field">Why do you need this device?<textarea name="reason" minLength={10} maxLength={1000} rows={4} required disabled={busy}/></label><button className="ln-btn" disabled={busy||approvers.length===0}>{busy?'Sending request…':'Request device approval'}</button></form>}<button className="ln-btn secondary" style={{marginTop:18,width:'100%'}} onClick={leaveDevice} disabled={busy}>Return to sign in</button></>:<>
+ {(mode==='login'||isSignup)&&!institutionSetup&&!platform&&<>{isSignup?<div className="auth-tabs" role="tablist" aria-label="Account type"><button type="button" role="tab" aria-selected={!join} onClick={()=>{setJoin(false);changeRole('teacher')}}>Individual (Teacher or Student)</button><button type="button" role="tab" aria-selected={join} onClick={()=>{setJoin(true);changeRole('teacher')}}>Join existing institute</button></div>:null}<div className={`auth-roles ${isSignup?'signup-roles':''}`} aria-label="Your role">{(isSignup?(join?[['teacher','Teacher',UsersRound],['student','Student',GraduationCap],['hod','Invited HOD',Building2]]:[['teacher','Teacher',UsersRound],['student','Student',GraduationCap]]):[['teacher','Teacher',UsersRound],['student','Student',GraduationCap],['admin','Admin / HOD',Building2]]).map(([id,label,Icon])=>{const RoleIcon=Icon as typeof UsersRound;return <button key={String(id)} type="button" aria-pressed={role===id} onClick={()=>changeRole(id as Role)}><RoleIcon size={isSignup?27:21}/><span><strong>{String(label)}</strong>{isSignup&&<small>{id==='teacher'?(join?'Join your institution and teach classes assigned by its administrators.':'Create your own classes on Free or Teacher Pro.'):id==='student'?(join?'Join your department and batch. Your classes are added automatically.':'Link with a Teacher Code, then join classes with Class Codes.'):'Use an invitation issued by your institution owner.'}</small>}</span>{isSignup&&<i className="auth-radio" aria-hidden="true"/>}</button>})}</div></>}
+ {join&&codePanel}
+ <form key={mode} className={`ln-form ${isSignup&&!institutionSetup?'auth-signup-form':''}`} onSubmit={submit}><fieldset className="ln-fieldset" disabled={busy}><div className="ln-form">
+ {isSignup&&institutionSetup&&<><div className="auth-step">01 · Institution details</div><label className="ln-field">Institution name<input name="institution_name" maxLength={120} required autoComplete="organization"/></label><div className="ln-form-grid"><label className="ln-field">Institution type<select value={instituteType} onChange={e=>setInstituteType(e.target.value)}><option>College</option><option>School</option><option>University</option><option>Training institute</option><option>Other</option></select></label><label className="ln-field">Country<select value={country} onChange={e=>setCountry(e.target.value)}><option>India</option><option>United States</option><option>United Kingdom</option><option>United Arab Emirates</option><option>Canada</option><option>Australia</option><option>Other</option></select></label></div>{country==='Other'&&<label className="ln-field">Country name<input name="other_country" maxLength={80} required/></label>}<label className="ln-field">Institution address<input name="address" maxLength={120} autoComplete="street-address" required/></label><div className="ln-form-grid"><label className="ln-field">City<input name="city" maxLength={60} autoComplete="address-level2" required/></label><label className="ln-field">{country==='United Kingdom'?'County':country==='India'?'State / union territory':'State / region'}<input name="state" maxLength={60} autoComplete="address-level1" required/></label></div><div className="ln-form-grid"><label className="ln-field">{country==='India'?'PIN code':country==='United States'?'ZIP code':'Postal code'}<input name="postal_code" maxLength={16} autoComplete="postal-code" required pattern={country==='India'?'[0-9]{6}':undefined}/></label><label className="ln-field">Institution phone<input name="institution_phone" type="tel" maxLength={30} autoComplete="tel"/></label></div><div className="ln-alert info">Your institution starts with Standard workspace limits. Online payments are not enabled. Contact Lernova for manual plan activation or a different plan.</div><div className="auth-step" style={{marginBottom:0}}>02 · Owner account</div></>}
+ {isSignup&&<label className="ln-field auth-name-field">{institutionSetup?'Owner’s full name':'Full name'}<span className="auth-input-wrap"><UsersRound className="auth-input-icon" size={16}/><input name="name" minLength={2} maxLength={120} autoComplete="name" required/></span></label>}
+ {(mode==='login'||isSignup||mode==='reset')&&<label className="ln-field">Email address<span className="auth-input-wrap"><Mail className="auth-input-icon" size={16}/><input name="email" type="email" autoComplete="email" maxLength={254} required defaultValue={email}/></span></label>}
+ {mode==='verify'&&<OtpFields/>}{mode==='reset-code'&&<label className="ln-field">Reset code<input name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6} required placeholder="000000"/></label>}
+ {(mode==='login'||isSignup||mode==='reset-code')&&<PasswordField signup={isSignup||mode==='reset-code'} label={mode==='reset-code'?'New password':'Password'}/>}
+ {(isSignup||mode==='reset-code')&&<PasswordField signup name="confirm_password" label="Confirm password"/>}
+ {!join&&codePanel}
+ {isSignup&&join&&role==='student'&&<label className="ln-field">Roll / admission number (optional)<input name="roll_number" maxLength={80}/></label>}
+ {isSignup&&join&&(role==='teacher'||role==='hod')&&<div className="ln-form-grid"><label className="ln-field">Employee ID (optional)<input name="employee_id" maxLength={100}/></label><label className="ln-field">Designation (optional)<input name="designation" maxLength={100}/></label></div>}
+ {isSignup&&role==='student'&&<><label className="ln-field">Your age group<select required value={ageBand} onChange={e=>setAgeBand(e.target.value)}><option value="">Choose your age group</option><option value="adult">18 or older</option><option value="under18">Under 18</option></select></label>{ageBand==='under18'&&<><label className="ln-field">Parent or lawful guardian’s email<input name="guardian_email" type="email" required maxLength={254}/></label><p className="ln-alert info">Your adult parent or lawful guardian must complete <Link className="ln-link" href="/guardian-consent" target="_blank">Guardian consent</Link> before you can sign up. Email confirmation is followed by a verification review. Do not send identity documents through this form.</p></>}</>}
+ {isSignup&&role==='student'&&<label className="ln-check" style={{background:'#eff8f4',padding:12,borderRadius:6}}><input type="checkbox" required/><span><Smartphone size={14} style={{display:'inline',marginRight:5}}/>I allow this device to be registered for attendance verification. New devices require approval.</span></label>}
+ {isSignup&&<label className="ln-check"><input type="checkbox" required/><span>I agree to the <Link className="ln-link" href="/terms" target="_blank">Terms of Service</Link> and have read the <Link className="ln-link" href="/privacy" target="_blank">Privacy Policy</Link>.</span></label>}
+ {mode==='login'&&<div className="ln-spread"><label className="ln-check"><input type="checkbox" name="remember"/>Remember me</label><button type="button" className="ln-link" onClick={()=>changeMode('reset')}>Forgot password?</button></div>}
+ <button className="ln-btn" disabled={busy||(needsCode&&!verified)} type="submit">{busy?'Please wait…':mode==='verify'?'Verify email':mode==='reset'?'Send reset code':mode==='reset-code'?'Reset password':isSignup?(institutionSetup?'Create institution':role==='hod'?'Accept invitation':'Create account'):'Sign in'}{!busy&&<ArrowRight size={15}/>}</button>
+ </div></fieldset></form>
+ {mode==='verify'&&<div className="auth-verify-note"><CheckCircle2 size={22}/><div><strong>Verification email sent</strong><p>Please check your inbox at <b>{email}</b>. The code expires in 10 minutes.</p></div></div>}{mode==='verify'&&<div className="auth-bottom"><button onClick={resend} disabled={busy||resendWait>0}>{resendWait>0?`Resend code in ${resendWait}s`:'Resend verification code'}</button><br/>{' '}<button onClick={()=>changeMode('signup')} disabled={busy}>Use a different email</button></div>}
+ {(mode==='reset'||mode==='reset-code')&&<div className="auth-bottom"><button type="button" onClick={()=>changeMode('login')}>Back to sign in</button></div>}
+ {!platform&&(mode==='login'||isSignup)&&<div className="auth-bottom"><span className="auth-divider">or</span>{isSignup?<>Already have an account? <Link className="ln-link" href="/auth" onClick={()=>changeMode('login')}>Sign in</Link></>:<>New to Lernova? <button onClick={()=>changeMode('signup')}>Create an account</button></>}{!institutionSetup&&<><br/>{' '}{isSignup?<span>Starting a new institution? <Link className="ln-link" href="/onboarding">Create an institution</Link></span>:role==='admin'?<span>Invited to a department? <button onClick={()=>{setJoin(true);changeRole('hod');changeMode('signup')}}>Accept invitation</button></span>:null}</>}</div>}
+ </>}
+ </section></div></div>;
 }
-
-interface LoginApiResponse {
-  access_token?: string;
-  user?: {
-    id: string;
-    email: string;
-    name: string;
-  };
-  detail?: string;
-}
-
-const getErrorMessage = (error: unknown, fallback: string): string => {
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
-  return fallback;
-};
-
-export const AuthForm: React.FC<AuthFormProps> = ({
-  onModeChange,
-  setShowVerification,
-  setVerificationEmail
-}) => {
-  const { signup } = useAuth();
-  const [isSignUp, setIsSignUp] = useState(true);
-  const [selectedRole, setSelectedRole] = useState<'teacher' | 'student'>('teacher');
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-  const [showResetModal, setShowResetModal] = useState(false);
-  const [isRedirecting, setIsRedirecting] = useState(false);
-  const [rememberMe, setRememberMe] = useState(false);
-  const [showDeviceRequestModal, setShowDeviceRequestModal] = useState(false);
-  const [newDeviceInfo, setNewDeviceInfo] = useState<DeviceInfo | null>(null);
-  const [remainingDeviceRequests, setRemainingDeviceRequests] = useState(3);
-  const [deviceRequestEmail, setDeviceRequestEmail] = useState('');
-  const [deviceConsentGiven, setDeviceConsentGiven] = useState(false);
-
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    password: '',
-    confirmPassword: '',
-  });
-
-  const handleSignup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-
-    if (!formData.name || !formData.email || !formData.password || !formData.confirmPassword) {
-      setError('Please fill in all fields');
-      return;
-    }
-
-    if (formData.password !== formData.confirmPassword) {
-      setError('Passwords do not match');
-      return;
-    }
-
-    if (formData.password.length < 8) {
-      setError('Password must be at least 8 characters long');
-      return;
-    }
-
-    if (selectedRole === 'student' && !deviceConsentGiven) {
-      setError('Please agree to device fingerprinting to continue');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      localStorage.setItem('signup_role', selectedRole);
-      const result = await signup(formData.email, formData.password, formData.name, selectedRole);
-
-      if (result.success) {
-        setSuccess(result.message);
-
-        setTimeout(() => {
-          setVerificationEmail(formData.email);
-          setShowVerification(true);
-          setFormData({ name: '', email: '', password: '', confirmPassword: '' });
-          setDeviceConsentGiven(false);
-        }, 800);
-      } else {
-        setError(result.message);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-
-    if (!formData.email || !formData.password) {
-      setError('Please fill in all fields');
-      return;
-    }
-
-    setLoading(true);
-    
-    try {
-      // Get device fingerprint for students
-      let deviceId: string | null = null;
-      let deviceInfo: DeviceInfo | null = null;
-      
-      if (selectedRole === 'student') {
-        const { getDeviceFingerprint } = await import('@/lib/deviceFingerprint');
-        const fingerprint = await getDeviceFingerprint();
-        deviceId = fingerprint.id;
-        deviceInfo = fingerprint;
-      }
-
-      // Determine the correct endpoint
-      const endpoint = selectedRole === 'student' 
-        ? '/auth/student/login' 
-        : '/auth/login';
-      
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}${endpoint}`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            email: formData.email,
-            password: formData.password,
-            device_id: deviceId,
-            device_info: deviceInfo
-          })
-        }
-      );
-
-      const data: LoginApiResponse = await response.json();
-
-      // ✅ Check for successful response FIRST
-      if (response.ok && data.access_token) {
-        // ✅ CRITICAL FIX: Store everything FIRST, then redirect WITHOUT using router
-        const storage = rememberMe ? localStorage : sessionStorage;
-        
-        // Store in primary storage
-        storage.setItem('access_token', data.access_token);
-        storage.setItem('user', JSON.stringify(data.user));
-        storage.setItem('user_role', selectedRole);
-
-        // ALWAYS store in sessionStorage for immediate access
-        sessionStorage.setItem('access_token', data.access_token);
-        sessionStorage.setItem('user', JSON.stringify(data.user));
-        sessionStorage.setItem('user_role', selectedRole);
-        
-        if (rememberMe) {
-          localStorage.setItem('access_token', data.access_token);
-          localStorage.setItem('user', JSON.stringify(data.user));
-          localStorage.setItem('user_role', selectedRole);
-        } else {
-          localStorage.removeItem('access_token');
-          localStorage.removeItem('user');
-          localStorage.removeItem('user_role');
-        }
-        localStorage.setItem('remember_me', rememberMe.toString());
-
-        setSuccess('Login successful!');
-        setIsRedirecting(true);
-
-        // Redirect path
-        const redirectPath = selectedRole === 'student' 
-          ? '/student/dashboard' 
-          : '/dashboard';
-
-        // ✅ CRITICAL FIX: Use window.location instead of router.push
-        // This forces a full page reload with the new auth state
-        setTimeout(() => {
-          window.location.href = redirectPath;
-        }, 800);
-        
-        return; // ✅ IMPORTANT: Exit here on success
-      }
-
-      // ❌ Handle error responses
-      const errorDetail = data.detail || 'Login failed';
-
-      // Check for device-related errors
-      if (typeof errorDetail === 'string') {
-        
-        // NEW DEVICE - needs approval
-        if (errorDetail.includes('NEW_DEVICE')) {
-          const parts = errorDetail.split('|');
-          const remaining = parts.length > 1 ? parseInt(parts[1]) : 3;
-          
-          setRemainingDeviceRequests(remaining);
-          setDeviceRequestEmail(formData.email);
-          setNewDeviceInfo(deviceInfo);
-          setShowDeviceRequestModal(true);
-          setError(''); // Clear error
-          return;
-        }
-        
-        // DEVICE ALREADY LINKED
-        if (errorDetail.includes('DEVICE_ALREADY_LINKED')) {
-          setError('This device is already linked to another student account. Please use your registered device or contact support.');
-          return;
-        }
-        
-        // MONTHLY LIMIT REACHED
-        if (errorDetail.includes('MONTHLY_LIMIT_REACHED')) {
-          setError('You have reached the monthly limit of 3 device requests. Please try again next month or use your registered device.');
-          return;
-        }
-        
-        // PENDING REQUEST EXISTS
-        if (errorDetail.includes('PENDING_REQUEST')) {
-          setError('You already have a pending device request. Please wait for your teacher to review it.');
-          return;
-        }
-        
-        // DEVICE REJECTED
-        if (errorDetail.includes('DEVICE_REJECTED')) {
-          setError('Your device access request was denied. Please contact your teacher or use your registered device.');
-          return;
-        }
-        
-        // DEVICE FINGERPRINTING REQUIRED
-        if (errorDetail.includes('Device fingerprinting required')) {
-          setError('Device fingerprinting is required for student login. Please try again.');
-          return;
-        }
-        
-        // ACCOUNT NOT VERIFIED
-        if (errorDetail.includes('Account not verified')) {
-          setError('Please verify your email address before logging in. Check your inbox for the verification link.');
-          return;
-        }
-      }
-      
-      // Generic error (invalid credentials, etc.)
-      setError(typeof errorDetail === 'string' ? errorDetail : 'Invalid email or password');
-      
-    } catch (err: unknown) {
-      console.error('[LOGIN] Exception:', err);
-      setError(getErrorMessage(err, 'An error occurred during login. Please try again.'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDeviceRequestSubmit = async (reason: string) => {
-    try {
-      if (!newDeviceInfo) {
-        throw new Error('Device information is missing. Please login again.');
-      }
-
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/student/request-device`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            email: deviceRequestEmail,
-            device_id: newDeviceInfo.id,
-            device_info: newDeviceInfo,
-            reason: reason
-          })
-        }
-      );
-
-      const data = await response.json();
-
-      if (response.ok) {
-        setSuccess('Device access request submitted successfully! Your teacher will review it shortly.');
-        setShowDeviceRequestModal(false);
-        setNewDeviceInfo(null);
-        setFormData({ name: '', email: '', password: '', confirmPassword: '' });
-      } else {
-        const errorDetail = data.detail || 'Failed to submit request';
-        
-        if (errorDetail.includes('PENDING_REQUEST_EXISTS')) {
-          throw new Error('You already have a pending request for this device. Please wait for teacher approval.');
-        } else if (errorDetail.includes('MONTHLY_LIMIT_REACHED')) {
-          throw new Error('You have reached the monthly limit of 3 device requests. Please try again next month.');
-        } else if (errorDetail.includes('DEVICE_ALREADY_LINKED')) {
-          throw new Error('This device is already linked to another student account.');
-        } else if (errorDetail.includes('verify your email')) {
-          throw new Error('Please verify your email address before requesting device access.');
-        } else {
-          throw new Error(errorDetail);
-        }
-      }
-    } catch (error: unknown) {
-      console.error('[DEVICE_REQUEST] Error:', error);
-      throw new Error(getErrorMessage(error, 'Failed to submit device request'));
-    }
-  };
-
-  const handleModeChange = (signUpMode: boolean) => {
-    setIsSignUp(signUpMode);
-    setError('');
-    setSuccess('');
-    setRememberMe(false);
-    setDeviceConsentGiven(false);
-    onModeChange?.(signUpMode);
-  };
-
-  const handleRoleChange = (role: 'teacher' | 'student') => {
-    setSelectedRole(role);
-    setDeviceConsentGiven(false);
-    setError('');
-  };
-
-  const isSignupEnabled = () => {
-    if (selectedRole === 'teacher') {
-      return true;
-    }
-    return deviceConsentGiven;
-  };
-
-  return (
-    <>
-      {/* Redirect Overlay */}
-      {isRedirecting && (
-        <div className="fixed inset-0 bg-gradient-to-br from-emerald-500 to-teal-600 z-50 flex items-center justify-center animate-fade-in">
-          <div className="text-center space-y-4 animate-scale-in px-4">
-            <div className="w-20 h-20 bg-white/20 rounded-full flex items-center justify-center mx-auto animate-bounce">
-              <CheckCircle className="w-12 h-12 text-white" />
-            </div>
-            <h2 className="text-2xl md:text-3xl font-bold text-white">Welcome Back!</h2>
-            <p className="text-emerald-50">Taking you to your dashboard...</p>
-            <Loader2 className="w-6 h-6 text-white animate-spin mx-auto" />
-          </div>
-        </div>
-      )}
-
-      <div className={`bg-white rounded-2xl shadow-xl p-6 md:p-8 transition-opacity duration-500 ${isRedirecting ? 'opacity-0' : 'opacity-100'}`}>
-        <div className="space-y-6">
-          {/* Tab Switcher */}
-          <div className="bg-slate-100 rounded-lg p-1 flex gap-1">
-            <button
-              onClick={() => handleModeChange(true)}
-              className={`flex-1 py-2.5 md:py-3 px-2 md:px-4 cursor-pointer rounded-lg font-semibold transition-all duration-300 flex items-center justify-center gap-1.5 md:gap-2 text-sm md:text-base ${isSignUp
-                  ? 'bg-emerald-600 text-white shadow-lg scale-105'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200'
-                }`}
-            >
-              <UserPlus className="w-4 h-4" />
-              <span className="hidden sm:inline">Sign Up</span>
-              <span className="sm:hidden">Sign Up</span>
-            </button>
-            <button
-              onClick={() => handleModeChange(false)}
-              className={`flex-1 py-2.5 md:py-3 px-2 md:px-4 cursor-pointer rounded-lg font-semibold transition-all duration-300 flex items-center justify-center gap-1.5 md:gap-2 text-sm md:text-base ${!isSignUp
-                  ? 'bg-emerald-600 text-white shadow-lg scale-105'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200'
-                }`}
-            >
-              <LogIn className="w-4 h-4" />
-              <span className="hidden sm:inline">Sign In</span>
-              <span className="sm:hidden">Sign In</span>
-            </button>
-          </div>
-
-          {/* Role Selection */}
-          {isSignUp && (
-            <div className="space-y-3 animate-slide-down">
-              <label className="text-sm font-semibold text-slate-700">I am signing up as:</label>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  onClick={() => handleRoleChange('teacher')}
-                  className={`p-3 md:p-4 rounded-xl border-2 transition-all duration-300 cursor-pointer transform hover:scale-105 ${selectedRole === 'teacher'
-                      ? 'border-emerald-500 bg-emerald-50 shadow-lg'
-                      : 'border-slate-200 hover:border-emerald-300 hover:shadow'
-                    }`}
-                >
-                  <GraduationCap
-                    className={`w-5 h-5 md:w-6 md:h-6 mx-auto mb-2 transition-colors ${selectedRole === 'teacher' ? 'text-emerald-600' : 'text-slate-400'
-                      }`}
-                  />
-                  <p
-                    className={`font-semibold text-xs md:text-sm transition-colors ${selectedRole === 'teacher' ? 'text-emerald-700' : 'text-slate-600'
-                      }`}
-                  >
-                    Teacher
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1 hidden sm:block">Manage classes & attendance</p>
-                </button>
-
-                <button
-                  onClick={() => handleRoleChange('student')}
-                  className={`p-3 md:p-4 rounded-xl border-2 transition-all duration-300 cursor-pointer transform hover:scale-105 ${selectedRole === 'student'
-                      ? 'border-teal-500 bg-teal-50 shadow-lg'
-                      : 'border-slate-200 hover:border-teal-300 hover:shadow'
-                    }`}
-                >
-                  <Users
-                    className={`w-5 h-5 md:w-6 md:h-6 mx-auto mb-2 transition-colors ${selectedRole === 'student' ? 'text-teal-600' : 'text-slate-400'
-                      }`}
-                  />
-                  <p
-                    className={`font-semibold text-xs md:text-sm transition-colors ${selectedRole === 'student' ? 'text-teal-700' : 'text-slate-600'
-                      }`}
-                  >
-                    Student
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1 hidden sm:block">View your attendance</p>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Role Selection for Sign In */}
-          {!isSignUp && (
-            <div className="space-y-3 animate-slide-down">
-              <label className="text-sm font-semibold text-slate-700">I am signing in as:</label>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  onClick={() => handleRoleChange('teacher')}
-                  className={`p-3 md:p-4 rounded-xl border-2 transition-all duration-300 cursor-pointer transform hover:scale-105 ${selectedRole === 'teacher'
-                      ? 'border-emerald-500 bg-emerald-50 shadow-lg'
-                      : 'border-slate-200 hover:border-emerald-300 hover:shadow'
-                    }`}
-                >
-                  <GraduationCap
-                    className={`w-5 h-5 md:w-6 md:h-6 mx-auto mb-2 transition-colors ${selectedRole === 'teacher' ? 'text-emerald-600' : 'text-slate-400'
-                      }`}
-                  />
-                  <p
-                    className={`font-semibold text-xs md:text-sm transition-colors ${selectedRole === 'teacher' ? 'text-emerald-700' : 'text-slate-600'
-                      }`}
-                  >
-                    Teacher
-                  </p>
-                </button>
-
-                <button
-                  onClick={() => handleRoleChange('student')}
-                  className={`p-3 md:p-4 rounded-xl border-2 transition-all duration-300 cursor-pointer transform hover:scale-105 ${selectedRole === 'student'
-                      ? 'border-teal-500 bg-teal-50 shadow-lg'
-                      : 'border-slate-200 hover:border-teal-300 hover:shadow'
-                    }`}
-                >
-                  <Users
-                    className={`w-5 h-5 md:w-6 md:h-6 mx-auto mb-2 transition-colors ${selectedRole === 'student' ? 'text-teal-600' : 'text-slate-400'
-                      }`}
-                  />
-                  <p
-                    className={`font-semibold text-xs md:text-sm transition-colors ${selectedRole === 'student' ? 'text-teal-700' : 'text-slate-600'
-                      }`}
-                  >
-                    Student
-                  </p>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Messages */}
-          {error && (
-            <div className="p-3 md:p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm animate-slide-down">
-              {error}
-            </div>
-          )}
-
-          {success && (
-            <div className="p-3 md:p-4 bg-green-50 border border-green-200 rounded-xl text-green-700 text-sm flex items-center gap-2 animate-slide-down">
-              <CheckCircle className="w-5 h-5 flex-shrink-0" />
-              <span>{success}</span>
-            </div>
-          )}
-
-          {/* Form */}
-          <form onSubmit={isSignUp ? handleSignup : handleLogin} className="space-y-4">
-            {isSignUp && (
-              <FormField
-                label="Full Name"
-                type="text"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                placeholder="John Doe"
-                disabled={loading}
-              />
-            )}
-
-            <FormField
-              label="Email"
-              type="email"
-              value={formData.email}
-              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-              placeholder="john@example.com"
-              icon={Mail}
-              disabled={loading}
-            />
-
-            <PasswordField
-              label="Password"
-              value={formData.password}
-              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-              showPassword={showPassword}
-              onToggle={() => setShowPassword(!showPassword)}
-              disabled={loading}
-              hint={isSignUp ? 'Must be at least 8 characters' : undefined}
-            />
-
-            {isSignUp && (
-              <PasswordField
-                label="Confirm Password"
-                value={formData.confirmPassword}
-                onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
-                showPassword={showPassword}
-                onToggle={() => setShowPassword(!showPassword)}
-                disabled={loading}
-              />
-            )}
-
-            {/* Device Fingerprinting Consent (Only for Student Sign Up) */}
-            {isSignUp && selectedRole === 'student' && (
-              <div className="animate-slide-down bg-blue-50 border-2 border-blue-200 rounded-xl p-4 space-y-3">
-                <div className="flex items-start gap-3">
-                  <Shield className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
-                  <div className="flex-1">
-                    <h3 className="text-sm font-semibold text-blue-900 mb-1">Security Notice</h3>
-                    <p className="text-xs text-blue-700 leading-relaxed mb-3">
-                      For security purposes, we use device fingerprinting to protect your account from unauthorized access.
-                      This helps ensure only your trusted devices can access your attendance records.
-                    </p>
-
-                    <label className="flex items-start gap-2.5 cursor-pointer group">
-                      <input
-                        type="checkbox"
-                        checked={deviceConsentGiven}
-                        onChange={(e) => setDeviceConsentGiven(e.target.checked)}
-                        className="mt-0.5 rounded border-blue-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
-                      />
-                      <span className="text-xs text-blue-800 group-hover:text-blue-900 transition-colors">
-                        I agree to share my device information (browser type, operating system, and device ID)
-                        for security purposes. This data will be encrypted and used only for account protection.
-                      </span>
-                    </label>
-                  </div>
-                </div>
-
-                {!deviceConsentGiven && (
-                  <div className="text-xs text-blue-600 flex items-center gap-1.5 mt-2 ml-8">
-                    <span className="w-1.5 h-1.5 bg-blue-600 rounded-full animate-pulse"></span>
-                    <span>Please accept device fingerprinting to continue</span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {!isSignUp && (
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-0 text-sm">
-                <label className="flex items-center gap-2 text-slate-600 cursor-pointer hover:text-slate-800 transition-colors">
-                  <input
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                  />
-                  <span>Remember me</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setShowResetModal(true)}
-                  className="text-emerald-600 hover:text-emerald-700 font-medium transition-colors text-left sm:text-right"
-                >
-                  Forgot Password?
-                </button>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading || (isSignUp && !isSignupEnabled())}
-              className="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-semibold rounded-xl hover:shadow-lg transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center gap-2 transform hover:scale-105 disabled:transform-none"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>Processing...</span>
-                </>
-              ) : (
-                <>
-                  {isSignUp ? <UserPlus className="w-5 h-5" /> : <LogIn className="w-5 h-5" />}
-                  <span>{isSignUp ? 'Create Account' : 'Sign In'}</span>
-                </>
-              )}
-            </button>
-
-            {isSignUp && (
-              <p className="text-xs text-center text-slate-600 px-2">
-                By signing up, you agree to our{' '}
-                <a href="#" className="text-emerald-600 hover:underline">
-                  Terms of Service
-                </a>{' '}
-                and{' '}
-                <a href="#" className="text-emerald-600 hover:underline">
-                  Privacy Policy
-                </a>
-              </p>
-            )}
-          </form>
-        </div>
-      </div>
-
-      <PasswordResetModal isOpen={showResetModal} onClose={() => setShowResetModal(false)} />
-
-      {showDeviceRequestModal && newDeviceInfo && (
-        <DeviceRequestModal
-          isOpen={showDeviceRequestModal}
-          onClose={() => {
-            setShowDeviceRequestModal(false);
-            setNewDeviceInfo(null);
-          }}
-          deviceInfo={newDeviceInfo}
-          remainingRequests={remainingDeviceRequests}
-          onSubmit={handleDeviceRequestSubmit}
-        />
-      )}
-    </>
-  );
-};
-
-// FormField and PasswordField components remain the same...
-interface FormFieldProps {
-  label: string;
-  type: string;
-  value: string;
-  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
-  placeholder: string;
-  icon?: React.ComponentType<{ className: string }>;
-  disabled?: boolean;
-  hint?: string;
-}
-
-const FormField: React.FC<FormFieldProps> = ({
-  label,
-  type,
-  value,
-  onChange,
-  placeholder,
-  icon: Icon,
-  disabled,
-  hint,
-}) => (
-  <div>
-    <label className="block text-sm font-semibold text-slate-700 mb-2">{label}</label>
-    <div className="relative">
-      {Icon && <Icon className="absolute left-3 md:left-4 top-3 w-5 h-5 text-slate-400" />}
-      <input
-        type={type}
-        value={value}
-        onChange={onChange}
-        placeholder={placeholder}
-        disabled={disabled}
-        className={`w-full ${Icon ? 'pl-10 md:pl-12' : 'pl-3 md:pl-4'} pr-3 md:pr-4 py-2.5 md:py-3 border-2 border-slate-200 rounded-xl text-base text-black focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 transition-all disabled:opacity-50 cursor-text`}
-      />
-    </div>
-    {hint && <p className="text-xs text-slate-500 mt-1">{hint}</p>}
-  </div>
-);
-
-interface PasswordFieldProps {
-  label: string;
-  value: string;
-  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
-  showPassword: boolean;
-  onToggle: () => void;
-  disabled?: boolean;
-  hint?: string;
-}
-
-const PasswordField: React.FC<PasswordFieldProps> = ({
-  label,
-  value,
-  onChange,
-  showPassword,
-  onToggle,
-  disabled,
-  hint,
-}) => (
-  <div>
-    <label className="block text-sm font-semibold text-slate-700 mb-2">{label}</label>
-    <div className="relative">
-      <Lock className="absolute left-3 md:left-4 top-3 w-5 h-5 text-slate-400" />
-      <input
-        type={showPassword ? 'text' : 'password'}
-        value={value}
-        onChange={onChange}
-        disabled={disabled}
-        placeholder="••••••••"
-        className="w-full pl-10 md:pl-12 pr-10 md:pr-12 py-2.5 md:py-3 border-2 border-slate-200 rounded-xl text-base text-black focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 transition-all disabled:opacity-50 cursor-text"
-      />
-      <button
-        type="button"
-        onClick={onToggle}
-        className="absolute right-3 md:right-4 top-3 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-      >
-        {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-      </button>
-    </div>
-    {hint && <p className="text-xs text-slate-500 mt-1">{hint}</p>}
-  </div>
-);
+export function AuthForm(){return <AuthExperience/>}

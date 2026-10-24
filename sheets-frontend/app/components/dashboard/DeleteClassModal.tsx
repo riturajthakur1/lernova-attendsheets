@@ -1,5 +1,6 @@
 'use client';
 
+import ModalLayer from '../ModalLayer';
 import React from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Class } from '@/types';
@@ -20,20 +21,21 @@ export const DeleteClassModal: React.FC<DeleteClassModalProps> = ({
   if (!isOpen || !classToDelete) return null;
 
   return (
+    <ModalLayer labelledBy="delete-class-title" onClose={onClose}>
     <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
-        <div className="bg-rose-600 px-8 py-6">
+      <div className="lernova-modal-surface min-w-0 bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-y-auto">
+        <div className="bg-rose-600 px-4 sm:px-8 py-4 sm:py-6">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center">
               <AlertTriangle className="w-6 h-6 text-white" />
             </div>
             <div>
-              <h2 className="text-2xl font-bold text-white">Delete Class?</h2>
+              <h2 id="delete-class-title" className="text-xl sm:text-2xl font-bold text-white">Delete Class?</h2>
               <p className="text-rose-50 text-sm mt-1">This action cannot be undone</p>
             </div>
           </div>
         </div>
-        <div className="p-8">
+        <div className="p-4 sm:p-8">
           <p className="text-slate-700 mb-2">
             Are you sure you want to delete <span className="font-semibold">{classToDelete.name}</span>?
           </p>
@@ -57,5 +59,6 @@ export const DeleteClassModal: React.FC<DeleteClassModalProps> = ({
         </div>
       </div>
     </div>
+    </ModalLayer>
   );
 };

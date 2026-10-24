@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: attendsheets
+    runtime: python
+    plan: free
+    rootDir: sheets-backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --no-proxy-headers --no-access-log
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.14
+      - key: APP_ENV
+        value: production
+      - key: DB_TYPE
+        value: mongodb
+      - key: FRONTEND_URL
+        value: https://attendsheets.vercel.app
+      - key: CORS_ORIGINS
+        value: https://attendsheets.vercel.app
+      - key: ALLOWED_HOSTS
+        value: attendsheets.onrender.com
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB_NAME
+        sync: false
+      - key: SECRET_KEY
+        sync: false
+      - key: API_PROXY_SECRET
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: FROM_EMAIL
+        sync: false
+      - key: API_REQUESTS_PER_MINUTE
+        value: "300"
+      - key: EMAIL_DAILY_SEND_LIMIT
+        value: "200"
+      - key: GUARDIAN_VERIFICATION_ENABLED
+        value: "false"

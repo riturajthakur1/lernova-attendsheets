@@ -1,0 +1,42 @@
+.lernova-modal-layer {
+  --modal-gap: 16px;
+  position: fixed;
+  inset: var(--modal-viewport-top, 0px) auto auto var(--modal-viewport-left, 0px);
+  inline-size: var(--modal-viewport-width, 100vw);
+  block-size: var(--modal-viewport-height, 100dvh);
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  overflow: visible;
+  overscroll-behavior: contain;
+}
+.lernova-modal-layer:not([open]) { display: none; }
+.lernova-modal-layer::backdrop { background: transparent; }
+.lernova-modal-layer > :is(.fixed, .ws-dialog-overlay, .classroom-import-overlay, .classroom-session-overlay) {
+  position: absolute;
+  inset: 0;
+  min-inline-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.lernova-modal-layer > :is(.fixed, .ws-dialog-overlay, .classroom-import-overlay) {
+  padding: max(var(--modal-gap), env(safe-area-inset-top)) max(var(--modal-gap), env(safe-area-inset-right)) max(var(--modal-gap), env(safe-area-inset-bottom)) max(var(--modal-gap), env(safe-area-inset-left));
+  align-items: safe center;
+}
+.lernova-modal-layer .lernova-modal-surface {
+  min-inline-size: 0;
+  max-height: calc(var(--modal-viewport-height, 100dvh) - max(var(--modal-gap, 16px), env(safe-area-inset-top)) - max(var(--modal-gap, 16px), env(safe-area-inset-bottom)));
+  max-block-size: calc(var(--modal-viewport-height, 100dvh) - max(var(--modal-gap, 16px), env(safe-area-inset-top)) - max(var(--modal-gap, 16px), env(safe-area-inset-bottom)));
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.lernova-modal-content { min-block-size: 0; min-inline-size: 0; overflow: auto; overscroll-behavior: contain; }
+@media (max-width: 600px), (max-height: 500px) { .lernova-modal-layer { --modal-gap: 12px; } }
+
+.lernova-modal-surface button:has(> .lucide-x){min-inline-size:40px;min-block-size:40px;flex-shrink:0}
+@media(max-width:600px){.lernova-modal-surface :is(input,select,textarea){font-size:16px!important;max-inline-size:100%;min-inline-size:0}}

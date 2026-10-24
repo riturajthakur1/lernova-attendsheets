@@ -1,6 +1,7 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+import { API_URL, ApiError, apiErrorText, currentAccessToken, notifySessionExpired , authorizationHeaders} from './api-client';
 import { Class } from '@/types';
 import { fetchWithRetry } from './fetchWithTimeout';
+import { classroomUpdatePayload } from './institution-structure';
 
 export interface AttendanceCounts {
   P: number;
@@ -14,20 +15,19 @@ class ClassService {
   }
 
   private getAuthHeaders(): Record<string, string> {
-    // ✅ FIX: Check BOTH sessionStorage AND localStorage (same as auth-context)
-    const token = typeof window !== 'undefined' 
-      ? (sessionStorage.getItem('access_token') || localStorage.getItem('access_token'))
-      : null;
+    const token = currentAccessToken();
     return {
       'Content-Type': 'application/json',
-      ...(token && { 'Authorization': `Bearer ${token}` }),
+      ...authorizationHeaders(token),
     };
   }
 
   private async apiCall<T = unknown>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    const requestToken = currentAccessToken();
     try {
       const response = await fetchWithRetry(`${API_URL}${endpoint}`, {
         ...options,
+        credentials: 'include',
         headers: {
           ...this.getAuthHeaders(),
           ...(options.headers as Record<string, string>),
@@ -39,11 +39,13 @@ class ClassService {
   
       if (!response.ok) {
         const error = await response.json().catch(() => ({}));
-        throw new Error(error.detail || error.message || `API Error: ${response.statusText}`);
+        if (response.status === 401) notifySessionExpired(requestToken);
+        throw new ApiError(apiErrorText(error.detail || error.message, `Unable to save or load this class (${response.status}).`), response.status, error);
       }
   
       return (await response.json()) as T;
     } catch (error: unknown) {
+      if (error instanceof ApiError) throw error;
       const hint = `Network error: ${
         this.getErrorMessage(error).includes('timeout') 
           ? 'Request timed out - server may be slow' 
@@ -94,7 +96,7 @@ class ClassService {
     try {
       const result = await this.apiCall<{ success: boolean; class: Class }>(`/classes/${classId}`, {
         method: 'PUT',
-        body: JSON.stringify(classData),
+        body: JSON.stringify(classroomUpdatePayload(classData)),
       });
       return result.class;
     } catch (error) {

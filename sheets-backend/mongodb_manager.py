@@ -4,15 +4,14 @@ import hashlib
 import hmac
 from typing import Optional, Dict, Any, List
 from datetime import datetime
-from pymongo import MongoClient, ASCENDING, DESCENDING
-from pymongo.errors import (
-    DuplicateKeyError, 
-    PyMongoError, 
-    ServerSelectionTimeoutError,
-    ConnectionFailure,
-    NetworkTimeout
-)
+from pymongo import MongoClient, ASCENDING
+from pymongo.errors import DuplicateKeyError, ServerSelectionTimeoutError, ConnectionFailure
 import atexit
+from console_encoding import configure_console_streams
+from database_schema import ensure_query_indexes
+from student_identity import workspace_student_count
+
+configure_console_streams()
 
 class MongoDBManager:
     """Manages MongoDB database operations for Lernova Attendsheets"""
@@ -26,14 +25,14 @@ class MongoDBManager:
             db_name: Name of the database to use
         """
         try:
-            print("🔌 Connecting to MongoDB...")
             
             # ✅ OPTIMIZED CONNECTION POOL CONFIGURATION
             self.client = MongoClient(
                 mongo_uri,
                 # Connection Pool Settings
+                timeoutMS=15000,         # Bound each database operation, including server selection
                 maxPoolSize=50,          # Maximum number of connections in the pool
-                minPoolSize=10,          # Minimum number of connections to maintain
+                minPoolSize=0,          # Open connections on demand
                 maxIdleTimeMS=45000,     # Close idle connections after 45 seconds
                 
                 # Timeout Settings (CRITICAL FIX)
@@ -60,9 +59,7 @@ class MongoDBManager:
             )
             
             # Test connection immediately
-            print("🔍 Testing MongoDB connection...")
             self.client.admin.command('ping')
-            print("✅ MongoDB ping successful")
             
             # Get database
             self.db = self.client[db_name]
@@ -81,30 +78,17 @@ class MongoDBManager:
             self._otp_hash_pepper = os.getenv("OTP_HASH_PEPPER") or os.getenv("SECRET_KEY", "")
             
             # Create indexes for better performance
-            print("📑 Creating database indexes...")
             self._create_indexes()
             
             # Log connection pool info
-            print("✅ MongoDB connection established successfully")
-            print(f"📊 Connection pool: min={10}, max={50}")
-            print(f"⏱️  Timeouts: connect={10}s, socket={20}s, serverSelection={10}s")
             
         except ServerSelectionTimeoutError as e:
-            print("❌ Failed to connect to MongoDB: Server selection timeout")
-            print("   This usually means:")
-            print("   1. MongoDB URI is incorrect")
-            print("   2. Network cannot reach MongoDB server")
-            print("   3. Firewall is blocking the connection")
-            print(f"   Error details: {e}")
             raise
             
         except ConnectionFailure as e:
-            print("❌ Failed to connect to MongoDB: Connection failure")
-            print(f"   Error details: {e}")
             raise
             
         except Exception as e:
-            print(f"❌ Failed to connect to MongoDB: {e}")
             raise
     
     def check_connection_health(self) -> dict:
@@ -137,7 +121,7 @@ class MongoDBManager:
         except Exception as e:
             return {
                 'status': 'unhealthy',
-                'error': str(e)
+                'error': 'Database health check failed'
             }
     
     def close_connection(self):
@@ -145,45 +129,32 @@ class MongoDBManager:
         try:
             if self.client:
                 self.client.close()
-                print("✅ MongoDB connection closed gracefully")
         except Exception as e:
-            print(f"⚠️ Error closing MongoDB connection: {e}")
+            pass
     
     def _create_indexes(self):
         """Create database indexes for efficient queries"""
         def _ensure_index(collection, keys, *, unique: bool = False, expire_after_seconds: Optional[int] = None):
-            """Create an index if missing; if a conflicting index exists, attempt to fix it."""
+            """Ensure required indexes without deleting existing database indexes."""
             desired_key = list(keys)
-            existing = collection.index_information()
+            for name, info in collection.index_information().items():
+                if info.get("key") != desired_key:
+                    continue
+                if unique and not info.get("unique", False):
+                    # MongoDB permits a separately named unique index alongside a
+                    # nonunique index. Duplicate data must be resolved explicitly.
+                    continue
+                if expire_after_seconds is not None and info.get("expireAfterSeconds") != expire_after_seconds:
+                    raise RuntimeError(f"Review the TTL index {name} on {collection.name} before starting; no index was removed.")
+                return
+            kwargs: Dict[str, Any] = {"unique": unique}
+            if unique:
+                kwargs["name"] = "lernova_" + "_".join(key for key, _ in keys) + "_unique"
+            if expire_after_seconds is not None:
+                kwargs["expireAfterSeconds"] = expire_after_seconds
+            collection.create_index(keys, **kwargs)
 
-            # If an index exists on the same key pattern but with different uniqueness, try to replace it.
-            for name, info in existing.items():
-                if info.get("key") == desired_key:
-                    existing_unique = bool(info.get("unique", False))
-                    existing_expire = info.get("expireAfterSeconds")
-                    if unique and not existing_unique:
-                        try:
-                            collection.drop_index(name)
-                        except Exception as drop_err:
-                            print(f"⚠️ Warning: Could not drop conflicting index {name}: {drop_err}")
-                            return
-                    elif expire_after_seconds is not None and existing_expire != expire_after_seconds:
-                        try:
-                            collection.drop_index(name)
-                        except Exception as drop_err:
-                            print(f"⚠️ Warning: Could not drop conflicting TTL index {name}: {drop_err}")
-                            return
-                    else:
-                        return
-
-            try:
-                kwargs: Dict[str, Any] = {"unique": unique}
-                if expire_after_seconds is not None:
-                    kwargs["expireAfterSeconds"] = expire_after_seconds
-                collection.create_index(keys, **kwargs)
-            except Exception as create_err:
-                # If uniqueness fails due to existing duplicates, don't crash the app.
-                print(f"⚠️ Warning: Could not create index {desired_key} (unique={unique}): {create_err}")
+        ensure_query_indexes(self.db)
 
         # User indexes
         _ensure_index(self.users, [("email", ASCENDING)], unique=True)
@@ -194,18 +165,8 @@ class MongoDBManager:
         _ensure_index(self.students, [("id", ASCENDING)], unique=True)
 
         # Class indexes
-        # NOTE: Older versions of this app created a UNIQUE index on `class_id`.
-        # Our current schema uses `id` for the class primary key. When `class_id` is missing,
-        # Mongo treats it as null and the unique index causes inserts to fail with:
-        #   E11000 duplicate key error ... dup key: { class_id: null }
-        # To keep the app working across existing databases, we drop that legacy index if present.
-        try:
-            for name, info in self.classes.index_information().items():
-                if info.get("key") == [("class_id", 1)]:
-                    self.classes.drop_index(name)
-        except Exception as e:
-            print(f"⚠️ Warning: could not drop legacy classes.class_id index: {e}")
-
+        # Retain legacy class_id indexes. Every new class supplies both id
+        # and class_id, so preserving these indexes does not block new classes.
         _ensure_index(self.classes, [("id", ASCENDING), ("teacher_id", ASCENDING)], unique=False)
         _ensure_index(self.classes, [("teacher_id", ASCENDING)], unique=False)
 
@@ -223,7 +184,6 @@ class MongoDBManager:
         _ensure_index(self.verification_codes, [("expires_at_dt", ASCENDING)], unique=False, expire_after_seconds=0)
         _ensure_index(self.password_reset_codes, [("expires_at_dt", ASCENDING)], unique=False, expire_after_seconds=0)
 
-        print("✅ MongoDB indexes ensured")
 
     def _hash_one_time_code(self, code: str) -> str:
         normalized = str(code).strip()
@@ -450,8 +410,6 @@ class MongoDBManager:
             if not enrollments:
                 return
     
-            print(f"[SYNC_NAME] Syncing name '{new_name}' for student {student_id} "
-                  f"across {len(enrollments)} enrollment(s)")
     
             for enrollment in enrollments:
                 class_id = enrollment.get("class_id")
@@ -478,15 +436,13 @@ class MongoDBManager:
                 )
     
                 if result.modified_count:
-                    print(f"[SYNC_NAME]   ✅ Updated class {class_id} "
-                          f"(record {student_record_id})")
+                    pass
                 else:
-                    print(f"[SYNC_NAME]   ⚠️  No match in class {class_id} "
-                          f"(record {student_record_id})")
+                    pass
     
         except Exception as e:
             # Name sync is best-effort; don't crash the profile update
-            print(f"[SYNC_NAME] ❌ Error syncing name to classes: {e}")
+            pass
     
     def delete_user(self, user_id: str) -> bool:
         """Delete user and all associated data"""
@@ -528,20 +484,16 @@ class MongoDBManager:
             
             return result.deleted_count > 0
         except Exception as e:
-            print(f"Error deleting user {user_id}: {e}")
             return False
     
     def delete_student(self, student_id: str) -> bool:
         """Delete student account and all their data"""
-        print(f"\n[DELETE_STUDENT] Starting deletion for student {student_id}")
         try:
             student_data = self.get_student(student_id)
             if not student_data:
-                print(f"[DELETE_STUDENT] Student {student_id} not found")
                 return False
             
             enrolled_classes = student_data.get("enrolled_classes", [])
-            print(f"[DELETE_STUDENT] Student is enrolled in {len(enrolled_classes)} classes")
             
             # Clean up enrollments
             for enrollment_info in enrolled_classes:
@@ -549,7 +501,6 @@ class MongoDBManager:
                 if not class_id:
                     continue
                 
-                print(f"[DELETE_STUDENT] Processing class {class_id}")
                 
                 # Delete enrollment records
                 self.enrollments.delete_many({"student_id": student_id, "class_id": class_id})
@@ -564,10 +515,8 @@ class MongoDBManager:
             # Delete student
             result = self.students.delete_one({"id": student_id})
             
-            print(f"[DELETE_STUDENT] ✅ Successfully deleted student {student_id}\n")
             return result.deleted_count > 0
         except Exception as e:
-            print(f"[DELETE_STUDENT] ❌ ERROR: {e}")
             return False
             
     def update_user_overview(self, user_id: str):
@@ -578,9 +527,7 @@ class MongoDBManager:
         
         classes = self.get_all_classes(user_id)
         
-        total_students = 0
-        for cls in classes:
-            total_students += len(cls.get('students', []))
+        total_students = workspace_student_count(self.db, classes)
         
         overview = {
             "totalClasses": len(classes),
@@ -602,10 +549,6 @@ class MongoDBManager:
             "file_order" if enrollment_mode == "import_data" else "ascending"
         )
         
-        print(f"\n[CREATE_CLASS] Creating class")
-        print(f"  Class ID: {class_id} (type: {type(class_id)})")
-        print(f"  User ID: {user_id}")
-        print(f"  Enrollment mode: {enrollment_mode}")
         
         # Always keep students stored roll-number sorted.
         students_sorted = self._sort_students_by_roll(class_data.get("students", []))
@@ -624,28 +567,11 @@ class MongoDBManager:
             "statistics": self.calculate_class_statistics({**class_data, "students": students_sorted}, str(class_id))
         }
         
-        # Insert class. Some older DBs have a UNIQUE index on `class_id` which breaks inserts when
-        # documents omit that field (treated as null). We try to self-heal and retry once.
-        try:
-            self.classes.insert_one(full_class_data.copy())
-        except DuplicateKeyError as e:
-            msg = str(e)
-            if "class_id" in msg and ("null" in msg or "None" in msg):
-                try:
-                    for name, info in self.classes.index_information().items():
-                        if info.get("key") == [("class_id", 1)]:
-                            self.classes.drop_index(name)
-                except Exception as drop_err:
-                    print(f"⚠️ Warning: could not drop legacy class_id index during create_class retry: {drop_err}")
-                # Retry insert once after dropping the bad index
-                self.classes.insert_one(full_class_data.copy())
-            else:
-                raise
+        self.classes.insert_one(full_class_data.copy())
 
         self.update_user_overview(user_id)
         
         full_class_data.pop('_id', None)
-        print(f"[CREATE_CLASS] Class created successfully\n")
         return full_class_data
     
     def get_class(self, user_id: str, class_id: str) -> Optional[Dict[str, Any]]:
@@ -701,10 +627,6 @@ class MongoDBManager:
     
     def update_class(self, user_id: str, class_id: str, class_data: Dict[str, Any]) -> Dict[str, Any]:
         """Update a class"""
-        print(f"\n[UPDATE_CLASS] Attempting to update class")
-        print(f"  User ID: {user_id}")
-        print(f"  Class ID (path): {class_id} (type: {type(class_id)})")
-        print(f"  Class data ID (body): {class_data.get('id')} (type: {type(class_data.get('id'))})")
 
         existing_class = self.classes.find_one(
             self._class_filter(class_id, teacher_id=user_id),
@@ -713,16 +635,13 @@ class MongoDBManager:
 
         if not existing_class:
             all_classes = list(self.classes.find({"teacher_id": user_id}, {"id": 1, "name": 1, "_id": 0}))
-            print(f"[UPDATE_CLASS] Available classes for user {user_id}:")
             for c in all_classes:
-                print(f"  - ID: {c.get('id')} (type: {type(c.get('id'))}), Name: {c.get('name')}")
+                pass
             raise ValueError(f"Class not found - ID: {class_id}, User: {user_id}")
 
         stored_class_id = existing_class.get("id")
         rel_class_id = self._class_rel_id(stored_class_id)
 
-        print(f"[UPDATE_CLASS] Class found successfully")
-        print(f"  Stored class ID: {stored_class_id} (type: {type(stored_class_id)})")
 
         # Handle student deletions - use ALL students from database, not filtered
         old_student_ids = {s.get("id") for s in existing_class.get("students", [])}
@@ -753,18 +672,15 @@ class MongoDBManager:
         class_data["id"] = stored_class_id
         class_data["statistics"] = self.calculate_class_statistics(class_data, rel_class_id)
 
-        print(f"[UPDATE_CLASS] Updating MongoDB with stored class_id: {stored_class_id} (type: {type(stored_class_id)})")
 
         result = self.classes.update_one(
             {"teacher_id": user_id, "id": stored_class_id},
             {"$set": class_data}
         )
 
-        print(f"[UPDATE_CLASS] MongoDB update result: matched={result.matched_count}, modified={result.modified_count}")
 
         self.update_user_overview(user_id)
 
-        print(f"[UPDATE_CLASS] Update completed successfully\n")
         return self.get_class(user_id, stored_class_id)
     
     def delete_class(self, user_id: str, class_id: str) -> bool:
@@ -790,7 +706,6 @@ class MongoDBManager:
                 return True
             return False
         except Exception as e:
-            print(f"Error deleting class: {e}")
             return False
     
     def calculate_class_statistics(self, class_data: Dict[str, Any], class_id: str) -> Dict[str, Any]:
@@ -841,6 +756,18 @@ class MongoDBManager:
         class_data = self.get_class_by_id(class_id)
         if not class_data:
             raise ValueError("Class not found")
+
+        # Enrollment values are data, never a way to replace roster identity or attendance.
+        custom_fields = student_info.get("custom_fields") or {}
+        allowed_columns = {str(column.get("id")) for column in class_data.get("customColumns", [])}
+        reserved = {"id", "name", "email", "rollNo", "attendance", "student_id", "teacher_id", "institution_id", "department_id"}
+        if not isinstance(custom_fields, dict) or any(
+            not isinstance(key, str) or key in reserved or key.startswith("$") or "." in key
+            or key not in allowed_columns or not isinstance(value, (str, int, float, bool))
+            or len(str(value)) > 300
+            for key, value in custom_fields.items()
+        ):
+            raise ValueError("Invalid enrollment custom field")
         
         teacher_id = class_data.get("teacher_id")
         
@@ -866,6 +793,16 @@ class MongoDBManager:
         if previous_enrollment:
             # Reactivate enrollment
             student_record_id = previous_enrollment.get("student_record_id")
+            if not any(str(item.get("id")) == str(student_record_id) for item in class_data.get("students", [])):
+                restored = {
+                    "id": student_record_id,
+                    "name": student.get("name"),
+                    "email": student.get("email"),
+                    "rollNo": student_info.get("rollNo"),
+                    "attendance": {},
+                    **custom_fields,
+                }
+                self.classes.update_one(self._class_filter(class_data["id"]), {"$push": {"students": restored}})
             self.enrollments.update_one(
                 {"_id": previous_enrollment["_id"]},
                 {"$set": {"status": "active", "enrolled_at": datetime.utcnow().isoformat()}}
@@ -874,29 +811,26 @@ class MongoDBManager:
             message = "Re-enrolled in class (previous data preserved)"
         else:
             # Create new enrollment
-            student_record_id = f"{rel_class_id}_student_{len(class_data.get('students', [])) + 1}"
+            import secrets
+            student_record_id = f"{rel_class_id}_student_{secrets.token_hex(12)}"
             
             # Add student to class (keep list sorted by rollNo)
             new_student = {
                 "id": student_record_id,
-                "name": student_info.get("name"),
+                "name": student.get("name"),
                 "rollNo": student_info.get("rollNo"),
-                "email": student_info.get("email"),
+                "email": student.get("email"),
                 "attendance": {},
                 # Spread custom field values directly onto the student record so they
                 # appear as regular columns (keyed by column id) in the teacher's sheet.
-                **(student_info.get("custom_fields") or {}),
+                **custom_fields,
             }
 
-            # Fetch, append, sort, and write back
-            class_doc = self.classes.find_one(self._class_filter(class_data.get("id")), {"_id": 0, "students": 1, "id": 1})
-            students = (class_doc or {}).get("students", [])
-            students.append(new_student)
-            students = self._sort_students_by_roll(students)
-
+            # Append atomically so simultaneous enrollments do not overwrite each other.
+            # Class reads already sort the roster for display.
             self.classes.update_one(
                 self._class_filter(class_data.get("id")),
-                {"$set": {"students": students, "updated_at": datetime.utcnow().isoformat()}}
+                {"$push": {"students": new_student}, "$set": {"updated_at": datetime.utcnow().isoformat()}}
             )
             
             # Create enrollment record
@@ -1118,7 +1052,6 @@ class MongoDBManager:
             )
             return student
         except Exception as e:
-            print(f"Error finding student by device: {e}")
             return None
     
     def create_device_request(self, request_data: Dict[str, Any]) -> str:
@@ -1131,7 +1064,6 @@ class MongoDBManager:
             self.device_requests.insert_one(request_data)
             return request_id
         except Exception as e:
-            print(f"Error creating device request: {e}")
             raise
     
     def get_device_request(self, request_id: str) -> Optional[Dict[str, Any]]:
@@ -1140,7 +1072,6 @@ class MongoDBManager:
             request = self.device_requests.find_one({"id": request_id}, {"_id": 0})
             return request
         except Exception as e:
-            print(f"Error getting device request: {e}")
             return None
     
     def get_device_requests_for_students(self, student_ids: List[str]) -> List[Dict[str, Any]]:
@@ -1156,7 +1087,6 @@ class MongoDBManager:
             
             return requests
         except Exception as e:
-            print(f"Error getting device requests: {e}")
             return []
     
     def update_device_request(self, request_id: str, updates: Dict[str, Any]) -> bool:
@@ -1168,7 +1098,6 @@ class MongoDBManager:
             )
             return result.modified_count > 0
         except Exception as e:
-            print(f"Error updating device request: {e}")
             return False
     
     def teacher_has_student(self, teacher_id: str, student_id: str) -> bool:
@@ -1191,7 +1120,6 @@ class MongoDBManager:
             
             return enrollment is not None
         except Exception as e:
-            print(f"Error checking teacher-student relationship: {e}")
             return False
     
     def get_pending_device_request_count(self, teacher_id: str) -> int:
@@ -1223,7 +1151,6 @@ class MongoDBManager:
             
             return count
         except Exception as e:
-            print(f"Error getting pending device request count: {e}")
             return 0
 
     def get_all_student_devices_for_teacher(self, teacher_id: str) -> List[Dict[str, Any]]:
@@ -1274,7 +1201,6 @@ class MongoDBManager:
             return student_devices
             
         except Exception as e:
-            print(f"Error getting student devices for teacher: {e}")
             return []
 
     def remove_student_device_by_teacher(self, teacher_id: str, student_id: str, device_id: str) -> bool:
@@ -1286,13 +1212,11 @@ class MongoDBManager:
             # Verify teacher has this student
             has_access = self.teacher_has_student(teacher_id, student_id)
             if not has_access:
-                print(f"Teacher {teacher_id} does not have access to student {student_id}")
                 return False
             
             # Get student
             student = self.students.find_one({"id": student_id}, {"_id": 0})
             if not student:
-                print(f"Student {student_id} not found")
                 return False
             
             # Remove the device
@@ -1300,7 +1224,6 @@ class MongoDBManager:
             updated_devices = [d for d in trusted_devices if d.get("id") != device_id]
             
             if len(updated_devices) == len(trusted_devices):
-                print(f"Device {device_id} not found for student {student_id}")
                 return False
             
             # Update student
@@ -1315,7 +1238,6 @@ class MongoDBManager:
             return result.modified_count > 0
         
         except Exception as e:  # ✅ ADD THIS
-            print(f"Error removing student device by teacher: {e}")
             return False
     
     # ==================== QR SESSION OPERATIONS ====================
@@ -1329,7 +1251,6 @@ class MongoDBManager:
         import random
         import string
     
-        print(f"\n[DB] Starting QR session for class {class_id}, date {date}")
         
         rel_class_id = self._class_rel_id(class_id)
         class_id_variants = self._class_id_variants(class_id)
@@ -1355,8 +1276,6 @@ class MongoDBManager:
         # ✅ FIX: Calculate session number from CURRENT state
         session_number = self.get_current_session_number_for_date(class_data, date)
         
-        print(f"[DB] Calculated session number: {session_number}")
-        print(f"[DB] (Based on existing attendance for {date})")
     
         # Generate QR code
         qr_code = ''.join(random.choices(string.ascii_uppercase + string.digits, k=8))
@@ -1381,7 +1300,6 @@ class MongoDBManager:
         self.qr_sessions.insert_one(session_data.copy())
         session_data.pop('_id', None)
     
-        print(f"[DB] ✅ QR session started (Session #{session_number})")
         return session_data
         
     def _maybe_rotate_qr_session(self, session: Dict[str, Any]) -> Dict[str, Any]:
@@ -1459,7 +1377,6 @@ class MongoDBManager:
         qr_session_number = session.get("session_number", 1)
         scanned_ids = set(session.get("scanned_students", []))
         
-        print(f"[QR_STOP] Stopping QR Session #{qr_session_number}")
         
         # Get all active enrollments (enrollments store class_id as string)
         rel_class_id = self._class_rel_id(class_id)
@@ -1541,10 +1458,6 @@ class MongoDBManager:
     
     def scan_qr_code(self, student_id: str, class_id: str, qr_code: str, date: str) -> Dict[str, Any]:
         """Process QR code scan by student"""
-        print(f"\n[DB_QR_SCAN] Processing QR scan")
-        print(f"  Student ID: {student_id}")
-        print(f"  Class ID: {class_id}")
-        print(f"  Date: {date}")
         
         # Load QR session
         session = self.get_qr_session(class_id, date)
@@ -1563,7 +1476,6 @@ class MongoDBManager:
             raise ValueError("Invalid or expired QR code")
         
         qr_session_number = session.get("session_number", 1)
-        print(f"[DB_QR_SCAN] QR Session Number: {qr_session_number}")
         
         # Find enrollment
         rel_class_id = self._class_rel_id(class_id)
@@ -1605,7 +1517,6 @@ class MongoDBManager:
         # Update attendance based on session number
         if qr_session_number == 1:
             student_record['attendance'][date] = 'P'
-            print(f"[DB_QR_SCAN] Session 1: Marked 'P' in main sheet")
         else:
             # Second+ session - need sessions array
             if current_value is None or isinstance(current_value, str):
@@ -1663,7 +1574,6 @@ class MongoDBManager:
             }}
         )
         
-        print(f"[DB_QR_SCAN] ✅ SUCCESS - Session #{qr_session_number}")
         
         return {
             "success": True,
@@ -1679,12 +1589,18 @@ class MongoDBManager:
         """Create attendance session"""
         import random
         import string
+
+        if not self.get_class(user_id, class_id):
+            raise ValueError("Class not found")
+        datetime.strptime(session_data.get("date", ""), "%Y-%m-%d")
         
         session_id = f"session_{''.join(random.choices(string.ascii_lowercase + string.digits, k=8))}"
         
         full_session_data = {
             **session_data,
             "id": session_id,
+            "class_id": str(class_id),
+            "teacher_id": user_id,
             "created_at": datetime.utcnow().isoformat()
         }
         
@@ -1695,7 +1611,9 @@ class MongoDBManager:
     
     def get_class_sessions(self, user_id: str, class_id: str, date: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get all sessions for a class"""
-        query = {"class_id": class_id}
+        if not self.get_class(user_id, class_id):
+            return []
+        query = {"class_id": str(class_id)}
         if date:
             query["date"] = date
         
@@ -1704,8 +1622,63 @@ class MongoDBManager:
     
     def delete_attendance_session(self, user_id: str, class_id: str, session_id: str) -> bool:
         """Delete attendance session"""
-        result = self.attendance_sessions.delete_one({"id": session_id, "class_id": class_id})
+        if not self.get_class(user_id, class_id):
+            return False
+        result = self.attendance_sessions.delete_one({"id": session_id, "class_id": str(class_id)})
         return result.deleted_count > 0
+
+    def update_session_attendance(self, user_id: str, class_id: str, session_id: str, student_id: str, status: str) -> bool:
+        """Update one student's session while preserving other students and dates."""
+        if status not in {"P", "A", "L"}:
+            raise ValueError("Invalid attendance status")
+        class_data = self.get_class(user_id, class_id)
+        if not class_data:
+            return False
+        session = self.attendance_sessions.find_one({"class_id": str(class_id), "id": session_id})
+        if not session:
+            return False
+        date = session.get("date", "")
+        datetime.strptime(date, "%Y-%m-%d")
+        student = next((item for item in class_data.get("students", []) if str(item.get("id")) == str(student_id)), None)
+        if not student:
+            return False
+        existing = (student.get("attendance") or {}).get(date)
+        if isinstance(existing, dict) and isinstance(existing.get("sessions"), list):
+            sessions = [dict(item) for item in existing["sessions"]]
+        elif isinstance(existing, str) and existing in {"P", "A", "L"}:
+            sessions = [{"id": "daily", "name": "Daily attendance", "status": existing}]
+        else:
+            sessions = []
+        target = next((item for item in sessions if item.get("id") == session_id), None)
+        if target:
+            target["status"] = status
+        else:
+            sessions.append({"id": session_id, "name": session.get("sessionName", "Session"), "status": status})
+        timestamp = datetime.utcnow().isoformat()
+        updated = {"sessions": sessions, "updated_at": timestamp}
+        query = self._class_filter(class_data["id"], teacher_id=user_id)
+        query["students.id"] = student["id"]
+        result = self.classes.update_one(query, {"$set": {f"students.$.attendance.{date}": updated, "updated_at": timestamp}})
+        return result.matched_count > 0
+
+    def get_student_day_attendance(self, user_id: str, class_id: str, student_id: str, date: str) -> Dict[str, Any]:
+        """Return only an owned class's selected student's day summary."""
+        datetime.strptime(date, "%Y-%m-%d")
+        class_data = self.get_class(user_id, class_id)
+        if not class_data:
+            raise ValueError("Class not found")
+        student = next((item for item in class_data.get("students", []) if str(item.get("id")) == str(student_id)), None)
+        if not student:
+            raise ValueError("Student not found in class")
+        entry = (student.get("attendance") or {}).get(date)
+        sessions = entry.get("sessions", []) if isinstance(entry, dict) and "sessions" in entry else ([{"id": "daily", "name": "Daily attendance", "status": entry.get("status") if isinstance(entry, dict) else entry}] if entry else [])
+        counts = {"present": 0, "absent": 0, "late": 0}
+        for item in sessions:
+            key = {"P": "present", "A": "absent", "L": "late"}.get(item.get("status"))
+            if key:
+                counts[key] += 1
+        total = sum(counts.values())
+        return {"student_id": str(student_id), "class_id": str(class_id), "date": date, "sessions": sessions, **counts, "total_sessions": total, "attendance_percent": round((counts["present"] + counts["late"]) * 100 / total, 1) if total else None}
     
     # ==================== CONTACT OPERATIONS ====================
     
@@ -1721,7 +1694,6 @@ class MongoDBManager:
             self.contact_messages.insert_one(contact_data)
             return True
         except Exception as e:
-            print(f"Error saving contact message: {e}")
             return False
     
     # ==================== DATABASE STATS ====================
@@ -1830,6 +1802,7 @@ class MongoDBManager:
         verification_data = {
             "email": email,
             "code_hash": self._hash_one_time_code(code),
+            "attempts": 0,
             "created_at": datetime.utcnow().isoformat(),
             "expires_at_dt": expires_at_dt,
             **data  # Include all additional fields (name, password, role, device_info, expires_at, etc.)
@@ -1928,6 +1901,7 @@ class MongoDBManager:
         reset_data = {
             "email": email,
             "code_hash": self._hash_one_time_code(code),
+            "attempts": 0,
             "created_at": datetime.utcnow().isoformat(),
             "expires_at_dt": expires_at_dt,
             **data  # Include all additional fields
@@ -2004,8 +1978,8 @@ def cleanup():
     """Cleanup function to close MongoDB connections on shutdown"""
     try:
         # This will be implemented in your main.py
-        print("🧹 Cleaning up MongoDB connections...")
+        pass
     except Exception as e:
-        print(f"⚠️ Error during cleanup: {e}")
+        pass
 
 atexit.register(cleanup)

@@ -1,580 +1,432 @@
-'use client';
-
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { getDeviceFingerprint, DeviceInfo } from './deviceFingerprint';
-import { fetchWithRetry } from './fetchWithTimeout';
-
+"use client";
+import React, { createContext, useContext, useEffect, useState } from "react";
+import { getDeviceFingerprint } from "./deviceFingerprint";
+import {
+  API_URL,
+  ApiError,
+  apiErrorText,
+  currentAccessToken,
+  notifySessionExpired,
+  requestSignal,
+  authorizationHeaders,
+  startCookieSession,
+  clearClientSession,
+} from "./api-client";
+export { API_URL, ApiError } from "./api-client";
 export interface User {
   id: string;
   email: string;
   name: string;
   role?: string;
+  institution_id?: string | null;
+  department_id?: string | null;
+  batch_id?: string | null;
+  plan_tier?: string;
+  device_pending?: boolean;
 }
-
+export interface AuthResult {
+  success: boolean;
+  message: string;
+  role?: string;
+  user?: User;
+}
+export interface AuthSession {
+  access_token: string;
+  user: User;
+  device_pending?: boolean;
+}
+export interface SignupDetails {
+  department_code?: string;
+  batch_code?: string;
+  join_code?: string;
+  profile?: Record<string, unknown>;
+  institution_details?: Record<string, unknown>;
+  device_id?: string;
+  device_info?: unknown;
+  age_band?: string;
+  guardian_email?: string;
+}
 interface AuthContextType {
   user: User | null;
   token: string | null;
   loading: boolean;
-  signup: (email: string, password: string, name: string, role?: string) => Promise<{ success: boolean; message: string }>;
-  login: (email: string, password: string, rememberMe?: boolean) => Promise<{ success: boolean; message: string; role?: string; user?: User }>;
-  verifyEmail: (email: string, code: string) => Promise<{ success: boolean; message: string }>;
-  logout: () => Promise<void>;
+  sessionError: string;
   isAuthenticated: boolean;
-  requestPasswordReset: (email: string) => Promise<{ success: boolean; message: string }>;
-  resetPassword: (email: string, code: string, newPassword: string) => Promise<{ success: boolean; message: string }>;
-  requestChangePassword: () => Promise<{ success: boolean; message: string }>;
-  changePassword: (code: string, newPassword: string) => Promise<{ success: boolean; message: string }>;
+  signup: (
+    email: string,
+    password: string,
+    name: string,
+    role?: string,
+    details?: SignupDetails,
+  ) => Promise<AuthResult>;
+  login: (
+    email: string,
+    password: string,
+    rememberMe?: boolean,
+    role?: string,
+  ) => Promise<AuthResult>;
+  acceptSession: (session: AuthSession, rememberMe?: boolean) => void;
+  verifyEmail: (email: string, code: string) => Promise<AuthResult>;
+  logout: () => Promise<void>;
+  requestPasswordReset: (email: string) => Promise<AuthResult>;
+  resetPassword: (
+    email: string,
+    code: string,
+    newPassword: string,
+  ) => Promise<AuthResult>;
+  requestChangePassword: () => Promise<AuthResult>;
+  changePassword: (code: string, newPassword: string) => Promise<AuthResult>;
   updateProfile: (name: string) => Promise<{ success: boolean; user: User }>;
   refreshUser: () => Promise<void>;
-  resendVerificationCode: (email: string) => Promise<{ success: boolean; message: string }>;
-  deleteAccount: () => Promise<{ success: boolean; message: string }>;
+  resendVerificationCode: (email: string) => Promise<AuthResult>;
+  deleteAccount: (password: string) => Promise<AuthResult>;
 }
-
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-
-interface AuthApiResponse {
-  access_token: string;
-  user: User & { role?: string };
+export function dashboardPath(role?: string) {
+  return role === "student"
+    ? "/student/dashboard/overview"
+    : role === "owner"
+      ? "/admin"
+      : role === "hod"
+        ? "/hod"
+        : role === "super_admin"
+          ? "/super-admin"
+          : "/dashboard/overview";
 }
-
-interface ProfileResponse {
-  name: string;
-}
-
-interface MeResponse {
-  id: string;
-  email: string;
-  name: string;
-  role?: string;
-}
-
-const getErrorMessage = (error: unknown, fallback: string): string => {
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
-  return fallback;
-};
-
-async function apiCall<T = unknown>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const token = typeof window !== 'undefined' 
-    ? (sessionStorage.getItem('access_token') || localStorage.getItem('access_token'))
-    : null;
-  
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
+export async function authRequest<T = Record<string, unknown>>(
+  endpoint: string,
+  options: RequestInit = {},
+  authenticated = true,
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body && !(options.body instanceof FormData))
+    headers.set("Content-Type", "application/json");
+  const token = currentAccessToken();
+  if (authenticated)
+    for (const [key, value] of Object.entries(authorizationHeaders(token)))
+      headers.set(key, value);
+  let response: Response;
   try {
-    const response = await fetchWithRetry(`${API_URL}${endpoint}`, {
+    // Never retry writes: an interrupted response may still have committed.
+    response = await fetch(`${API_URL}${endpoint}`, {
       ...options,
-      headers: {
-        ...headers,
-        ...(options.headers as Record<string, string>),
-      },
-      timeout: 20000, // 20 seconds
-      maxRetries: 3,
-      baseDelay: 1000,
+      headers,
+      credentials: "include",
+      signal: requestSignal(options.signal),
+      cache: "no-store",
     });
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || error.message || `API Error: ${response.statusText}`);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.name === "TimeoutError" || error.name === "AbortError")
+    )
+      throw new Error(
+        "The request timed out. Check your connection and try again.",
+      );
+    throw new Error("Unable to connect. Check your connection and try again.");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (authenticated && response.status === 401) notifySessionExpired(token);
+    throw new ApiError(
+      apiErrorText(data.detail || data.message),
+      response.status,
+      data,
+    );
+  }
+  return data as T;
+}
+const keys = [
+  "access_token",
+  "user",
+  "user_role",
+  "remember_me",
+  "pending_signup_role",
+];
+function clearStorage() {
+  clearClientSession();
+  for (const key of keys) {
+    try {
+      sessionStorage.removeItem(key);
+      localStorage.removeItem(key);
+    } catch {
+      /* Cookie sessions also work when browser storage is disabled. */
     }
-
-    return response.json();
-  } catch (error: unknown) {
-    const errorMessage = getErrorMessage(error, 'Request failed');
-    if (errorMessage.includes('timeout')) {
-      throw new Error('Request timed out. Please check your connection.');
-    }
-    if (errorMessage.includes('Network')) {
-      throw new Error('Network error. Please check your internet.');
-    }
-    throw new Error(errorMessage);
   }
 }
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const router = useRouter();
-
-  // Check for existing session on mount
+  const [sessionError, setSessionError] = useState("");
+  const acceptSession = (session: AuthSession) => {
+    if (!session.user?.id || !session.user.role)
+      throw new Error(
+        "The server returned an incomplete session. Please sign in again.",
+      );
+    clearStorage();
+    setToken(startCookieSession());
+    setUser({
+      ...session.user,
+      device_pending: !!(session.device_pending || session.user.device_pending),
+    });
+    setSessionError("");
+  };
   useEffect(() => {
-    const checkExistingSession = async () => {
-      if (typeof window === 'undefined') {
-        setLoading(false);
-        return;
-      }
-
-      console.log('🔍 Checking existing session...');
-
-      // Check sessionStorage first (current browser session)
-      let storedToken = sessionStorage.getItem('access_token');
-      let storedUser = sessionStorage.getItem('user');
-      let storedRole = sessionStorage.getItem('user_role');
-      let source = 'sessionStorage';
-
-      // If not in sessionStorage, check localStorage (Remember Me was checked)
-      if (!storedToken || !storedUser) {
-        storedToken = localStorage.getItem('access_token');
-        storedUser = localStorage.getItem('user');
-        storedRole = localStorage.getItem('user_role');
-        source = 'localStorage';
-      }
-
-      console.log(`📦 Token found in: ${source}`);
-      console.log(`🔑 Token exists: ${!!storedToken}`);
-      console.log(`👤 User exists: ${!!storedUser}`);
-
-      if (storedToken && storedUser) {
-        try {
-          // Verify token is still valid
-          const response = await fetch(`${API_URL}/auth/me`, {
-            headers: {
-              Authorization: `Bearer ${storedToken}`,
-            },
-          });
-
-          if (response.ok) {
-            const userData = JSON.parse(storedUser);
-            if (storedRole && !userData.role) {
-              userData.role = storedRole;
-            }
-            setToken(storedToken);
-            setUser(userData);
-
-            // ✅ CRITICAL FIX: Always sync to BOTH storages
-            // This ensures tokens are available in both places during active session
-            sessionStorage.setItem('access_token', storedToken);
-            sessionStorage.setItem('user', storedUser);
-            if (storedRole) {
-              sessionStorage.setItem('user_role', storedRole);
-            }
-
-            // If token was in localStorage, keep it there (Remember Me)
-            if (source === 'localStorage') {
-              localStorage.setItem('access_token', storedToken);
-              localStorage.setItem('user', storedUser);
-              if (storedRole) {
-                localStorage.setItem('user_role', storedRole);
-              }
-            }
-
-            console.log('✅ Session restored successfully');
-
-            // Auto-redirect to dashboard if on auth page
-            const currentPath = window.location.pathname;
-            if (currentPath === '/auth' || currentPath === '/') {
-              const redirectPath = userData.role === 'student' ? '/student/dashboard' : '/dashboard';
-              router.push(redirectPath);
-            }
-          } else {
-            console.log('❌ Token validation failed');
-            // Token invalid, clear everything
-            clearAllStorage();
-          }
-        } catch (error) {
-          console.error('❌ Session check error:', error);
-          clearAllStorage();
+    let active = true;
+    clearStorage();
+    const expire = () => {
+      clearStorage();
+      setToken(null);
+      setUser(null);
+      setSessionError("Your session expired. Please sign in again.");
+    };
+    window.addEventListener("lernova:session-expired", expire);
+    const initialSession = currentAccessToken();
+    async function restore() {
+      try {
+        const current = await authRequest<User>("/auth/me", {}, false);
+        if (active && initialSession === currentAccessToken()) {
+          setToken(startCookieSession());
+          setUser(current);
         }
-      } else {
-        console.log('ℹ️ No existing session found');
+      } catch (error) {
+        if (active && !(error instanceof ApiError && error.status === 401))
+          setSessionError(
+            error instanceof Error
+              ? error.message
+              : "Unable to verify your session.",
+          );
+      } finally {
+        if (active) setLoading(false);
       }
-      
-      setLoading(false);
-    };
-
-    checkExistingSession();
-  }, [router]);
-
-  // ✅ Handle browser close: Clear localStorage if Remember Me wasn't checked
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      const rememberMe = localStorage.getItem('remember_me') === 'true';
-      
-      if (!rememberMe) {
-        console.log('🧹 Browser closing without Remember Me - Clearing localStorage');
-        // Clear localStorage on browser close (sessionStorage clears automatically)
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('user');
-        localStorage.removeItem('user_role');
-        localStorage.removeItem('remember_me');
-      } else {
-        console.log('💾 Browser closing with Remember Me - Keeping localStorage');
-      }
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-
+    }
+    void restore();
     return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
+      active = false;
+      window.removeEventListener("lernova:session-expired", expire);
     };
   }, []);
-
-  const clearAllStorage = () => {
-    if (typeof window === 'undefined') return;
-    
-    console.log('🧹 Clearing all storage...');
-    
-    // Clear sessionStorage
-    sessionStorage.removeItem('access_token');
-    sessionStorage.removeItem('user');
-    sessionStorage.removeItem('user_role');
-    
-    // Clear localStorage
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('user');
-    localStorage.removeItem('user_role');
-    localStorage.removeItem('pending_signup_role');
-  };
-
-  const signup = async (email: string, password: string, name: string, role: string = 'teacher') => {
+  const action = async (
+    endpoint: string,
+    body?: unknown,
+    fallback = "Request completed",
+    authenticated = true,
+  ): Promise<AuthResult> => {
     try {
-      const endpoint = role === 'student' ? '/auth/student/signup' : '/auth/signup';
-
-      // Only collect device fingerprint for students
-      let deviceInfo = null;
-      if (role === 'student') {
-        deviceInfo = await getDeviceFingerprint();
-        console.log('📱 Student signup - Device fingerprint collected:', deviceInfo);
-      }
-
-      if (typeof window !== 'undefined') {
-        sessionStorage.setItem('pending_signup_role', role);
-      }
-
-      const body: Record<string, unknown> = { email, password, name, role };
-
-      // Only add device info for students
-      if (role === 'student' && deviceInfo) {
-        body.device_id = deviceInfo.id;
-        body.device_info = deviceInfo;
-      }
-
-      await apiCall(endpoint, {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-
-      return { success: true, message: 'Verification code sent to your email' };
-    } catch (error: unknown) {
-      return { success: false, message: getErrorMessage(error, 'Signup failed') };
+      const data = await authRequest<{ message?: string }>(
+        endpoint,
+        { method: "POST", ...(body ? { body: JSON.stringify(body) } : {}) },
+        authenticated,
+      );
+      return { success: true, message: data.message || fallback };
+    } catch (error) {
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : "Request failed",
+      };
     }
   };
-
-  const login = async (email: string, password: string, rememberMe: boolean = false) => {
+  const signup = async (
+    email: string,
+    password: string,
+    name: string,
+    role = "teacher",
+    details: SignupDetails = {},
+  ) => {
+    let device = {};
+    if (role === "student" && !details.device_id) {
+      const info = await getDeviceFingerprint();
+      device = { device_id: info.id, device_info: info };
+    }
+    return action(
+      "/enterprise/auth/signup",
+      { email, password, name, role, ...details, ...device },
+      "Check your email for a verification code.",
+      false,
+    );
+  };
+  const login = async (
+    email: string,
+    password: string,
+    rememberMe = false,
+    role = "teacher",
+  ): Promise<AuthResult> => {
     try {
-      let response: AuthApiResponse;
-      let role: string = 'teacher';
-      let deviceInfo: DeviceInfo | null = null;
-
-      // Try teacher login first (NO device fingerprinting)
-      try {
-        response = await apiCall('/auth/login', {
-          method: 'POST',
-          body: JSON.stringify({ email, password }),
-        });
-        role = 'teacher';
-      } catch {
-        // Try student login WITH device fingerprinting
-        try {
-          deviceInfo = await getDeviceFingerprint();
-
-          response = await apiCall('/auth/student/login', {
-            method: 'POST',
-            body: JSON.stringify({
-              email,
-              password,
-              device_id: deviceInfo.id,
-              device_info: deviceInfo,
-            }),
-          });
-          role = 'student';
-        } catch (studentError: unknown) {
-          // Check if it's a device authorization error
-          const studentErrorMessage = getErrorMessage(studentError, 'Login failed');
-          if (studentErrorMessage.includes('not authorized') ||
-            studentErrorMessage.includes('trusted device')) {
-            throw new Error('🚫 Login blocked: This device is not authorized. Please use the trusted device that was used to create this student account.');
-          }
-          throw new Error('Invalid email or password');
-        }
-      }
-
-      // Save login data
-      const userData = { ...response.user, role };
-
-      // Always keep an active session token in sessionStorage.
-      sessionStorage.setItem('access_token', response.access_token);
-      sessionStorage.setItem('user', JSON.stringify(userData));
-      sessionStorage.setItem('user_role', role);
-
-      if (rememberMe) {
-        localStorage.setItem('access_token', response.access_token);
-        localStorage.setItem('user', JSON.stringify(userData));
-        localStorage.setItem('user_role', role);
-      } else {
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('user');
-        localStorage.removeItem('user_role');
-      }
-
-      localStorage.setItem('remember_me', rememberMe.toString());
-
-      setToken(response.access_token);
-      setUser(userData);
-
+      const device = role === "student" ? await getDeviceFingerprint() : null;
+      const session = await authRequest<AuthSession>(
+        "/enterprise/auth/login",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            email,
+            password,
+            role,
+            remember_me: rememberMe,
+            ...(device ? { device_id: device.id, device_info: device } : {}),
+          }),
+        },
+        false,
+      );
+      acceptSession(session);
       return {
         success: true,
-        message: 'Login successful',
-        role: role,
-        user: userData
+        message: "Signed in.",
+        role: session.user.role,
+        user: session.user,
       };
-    } catch (error: unknown) {
-      return { success: false, message: getErrorMessage(error, 'Login failed') };
+    } catch (error) {
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : "Sign in failed.",
+      };
     }
   };
-
-  const verifyEmail = async (email: string, code: string) => {
+  const verifyEmail = async (
+    email: string,
+    code: string,
+  ): Promise<AuthResult> => {
     try {
-      const pendingRole = typeof window !== 'undefined' 
-        ? (sessionStorage.getItem('pending_signup_role') || localStorage.getItem('pending_signup_role'))
-        : null;
-      const role = pendingRole || 'teacher';
-      const endpoint = role === 'student' ? '/auth/student/verify-email' : '/auth/verify-email';
-
-      const response = await apiCall<AuthApiResponse>(endpoint, {
-        method: 'POST',
-        body: JSON.stringify({ email, code }),
-      });
-
-      const userData = { ...response.user, role: response.user.role || role };
-
-      // Keep active session in sessionStorage.
-      sessionStorage.setItem('access_token', response.access_token);
-      sessionStorage.setItem('user', JSON.stringify(userData));
-      sessionStorage.setItem('user_role', userData.role);
-
-      localStorage.removeItem('access_token');
-      localStorage.removeItem('user');
-      localStorage.removeItem('user_role');
-      localStorage.setItem('remember_me', 'false');
-
-      if (typeof window !== 'undefined') {
-        sessionStorage.removeItem('pending_signup_role');
-        localStorage.removeItem('pending_signup_role');
-      }
-
-      setToken(response.access_token);
-      setUser(userData);
-
-      return { success: true, message: 'Email verified successfully' };
-    } catch (error: unknown) {
-      return { success: false, message: getErrorMessage(error, 'Verification failed') };
+      const session = await authRequest<AuthSession>(
+        "/enterprise/auth/verify",
+        { method: "POST", body: JSON.stringify({ email, code }) },
+        false,
+      );
+      acceptSession(session);
+      return {
+        success: true,
+        message: "Your email is verified.",
+        role: session.user.role,
+        user: session.user,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message:
+          error instanceof Error ? error.message : "Verification failed.",
+      };
     }
   };
-
-  const resendVerificationCode = async (email: string) => {
+  const refreshUser = async () => {
+    const current = await authRequest<User>("/auth/me");
+    setUser(current);
+    setToken(currentAccessToken());
+    setSessionError("");
+  };
+  const logout = async () => {
     try {
-      const response = await fetch(`${API_URL}/auth/resend-verification`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email }),
-      });
-
-      const data = await response.json();
-
-      if (response.ok) {
-        return { success: true, message: data.message || 'Verification code resent successfully' };
-      } else {
-        let errorMessage = 'Failed to resend verification code';
-        if (data.detail) {
-          if (typeof data.detail === 'string') {
-            errorMessage = data.detail;
-          } else if (Array.isArray(data.detail)) {
-            errorMessage = data.detail
-              .map((err: unknown) => {
-                if (typeof err === 'string') return err;
-                if (typeof err === 'object' && err !== null && 'msg' in err) {
-                  const msg = (err as { msg?: unknown }).msg;
-                  if (typeof msg === 'string') return msg;
-                }
-                return 'Validation error';
-              })
-              .join(', ');
-          } else if (typeof data.detail === 'object') {
-            errorMessage = data.detail.msg || JSON.stringify(data.detail);
-          }
-        }
-        return { success: false, message: errorMessage };
-      }
-    } catch (error: unknown) {
-      console.error('Resend verification error:', error);
-      return { success: false, message: getErrorMessage(error, 'An error occurred while resending the code') };
+      await authRequest("/auth/logout", { method: "POST" });
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 401)) throw error;
     }
+    clearStorage();
+    setUser(null);
+    setToken(null);
+    setSessionError("");
   };
-
-  const requestPasswordReset = async (email: string) => {
-    try {
-      await apiCall('/auth/request-password-reset', {
-        method: 'POST',
-        body: JSON.stringify({ email }),
-      });
-      return { success: true, message: 'Reset code sent to your email' };
-    } catch (error: unknown) {
-      return { success: false, message: getErrorMessage(error, 'Request failed') };
-    }
-  };
-
-  const resetPassword = async (email: string, code: string, newPassword: string) => {
-    try {
-      await apiCall('/auth/reset-password', {
-        method: 'POST',
-        body: JSON.stringify({ email, code, new_password: newPassword }),
-      });
-      return { success: true, message: 'Password reset successfully' };
-    } catch (error: unknown) {
-      return { success: false, message: getErrorMessage(error, 'Reset failed') };
-    }
-  };
-
-  const requestChangePassword = async () => {
-    try {
-      await apiCall('/auth/request-change-password', {
-        method: 'POST',
-      });
-      return { success: true, message: 'Verification code sent to your email' };
-    } catch (error: unknown) {
-      return { success: false, message: getErrorMessage(error, 'Request failed') };
-    }
-  };
-
-  const changePassword = async (code: string, newPassword: string) => {
-    try {
-      await apiCall('/auth/change-password', {
-        method: 'POST',
-        body: JSON.stringify({ code, new_password: newPassword }),
-      });
-      return { success: true, message: 'Password changed successfully' };
-    } catch (error: unknown) {
-      return { success: false, message: getErrorMessage(error, 'Change failed') };
-    }
-  };
-
   const updateProfile = async (name: string) => {
     try {
-      const response = await apiCall<ProfileResponse>('/auth/update-profile', {
-        method: 'PUT',
+      await authRequest("/auth/update-profile", {
+        method: "PUT",
         body: JSON.stringify({ name }),
       });
-
-      const updatedUser = { ...user!, name: response.name };
-      setUser(updatedUser);
-      
-      // Update both storages
-      sessionStorage.setItem('user', JSON.stringify(updatedUser));
-      localStorage.setItem('user', JSON.stringify(updatedUser));
-
-      return { success: true, user: updatedUser };
+      const current = await authRequest<User>("/auth/me");
+      setUser(current);
+      return { success: true, user: current };
     } catch {
       return { success: false, user: user! };
     }
   };
-
-  const refreshUser = async () => {
+  const deleteAccount = async (password: string): Promise<AuthResult> => {
     try {
-      const response = await apiCall<MeResponse>('/auth/me');
-      const updatedUser = {
-        id: response.id,
-        email: response.email,
-        name: response.name,
-        role: response.role || user?.role,
+      await authRequest(
+        user?.role === "student"
+          ? "/auth/student/delete-account"
+          : "/auth/delete-account",
+        { method: "DELETE", body: JSON.stringify({ password }) },
+      );
+      clearStorage();
+      setUser(null);
+      setToken(null);
+      return { success: true, message: "Your account has been deleted." };
+    } catch (error) {
+      return {
+        success: false,
+        message:
+          error instanceof Error ? error.message : "Unable to delete account.",
       };
-      setUser(updatedUser);
-      
-      // Update both storages
-      sessionStorage.setItem('user', JSON.stringify(updatedUser));
-      localStorage.setItem('user', JSON.stringify(updatedUser));
-    } catch (error) {
-      console.error('Failed to refresh user:', error);
     }
   };
-
-  const logout = async () => {
-    try {
-      await apiCall('/auth/logout', {
-        method: 'POST',
-      });
-    } catch (error) {
-      console.error('Logout failed:', error);
-    } finally {
-      // Clear ALL session data from both storages
-      clearAllStorage();
-      setToken(null);
-      setUser(null);
-    }
-  };
-
-  const deleteAccount = async (): Promise<{ success: boolean; message: string }> => {
-    try {
-      const endpoint = user?.role === 'student' ? '/auth/student/delete-account' : '/auth/delete-account';
-      await apiCall(endpoint, {
-        method: 'DELETE',
-      });
-
-      clearAllStorage();
-      setToken(null);
-      setUser(null);
-
-      return { success: true, message: 'Account deleted successfully' };
-    } catch (error: unknown) {
-      return { success: false, message: getErrorMessage(error, 'Delete failed') };
-    }
-  };
-
   return (
     <AuthContext.Provider
       value={{
         user,
         token,
         loading,
+        sessionError,
+        isAuthenticated: !!token && !!user && !user.device_pending,
         signup,
         login,
+        acceptSession,
         verifyEmail,
         logout,
-        isAuthenticated: !!token,
-        requestPasswordReset,
-        resetPassword,
-        requestChangePassword,
-        changePassword,
-        updateProfile,
         refreshUser,
-        resendVerificationCode,
+        updateProfile,
         deleteAccount,
+        resendVerificationCode: (email) =>
+          action(
+            "/enterprise/auth/resend",
+            { email },
+            "A new code has been sent.",
+            false,
+          ),
+        requestPasswordReset: (email) =>
+          action(
+            "/auth/request-password-reset",
+            { email },
+            "If an account matches, you will receive a reset code.",
+            false,
+          ),
+        resetPassword: (email, code, newPassword) =>
+          action(
+            "/auth/reset-password",
+            { email, code, new_password: newPassword },
+            "Password reset. You can now sign in.",
+            false,
+          ),
+        requestChangePassword: () =>
+          action(
+            "/auth/request-change-password",
+            undefined,
+            "Check your email for a code.",
+          ),
+        changePassword: async (code, newPassword) => {
+          const result = await action(
+            "/auth/change-password",
+            { code, new_password: newPassword },
+            "Password changed. Please sign in again.",
+          );
+          if (result.success) {
+            clearStorage();
+            setUser(null);
+            setToken(null);
+          }
+          return result;
+        },
       }}
     >
       {children}
     </AuthContext.Provider>
   );
 }
-
 export function useAuth() {
   const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within AuthProvider');
-  }
+  if (!context) throw new Error("useAuth must be used within AuthProvider");
   return context;
 }
-
-export async function apiCallWithAuth(endpoint: string, options: RequestInit = {}) {
-  return apiCall(endpoint, options);
+export async function apiCallWithAuth(
+  endpoint: string,
+  options: RequestInit = {},
+) {
+  return authRequest(endpoint, options);
 }

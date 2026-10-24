@@ -1,0 +1,16 @@
+.account-deletion { margin-top: 20px; }
+.account-deletion-overlay { display: flex; align-items: center; justify-content: center; background: #0b252a80; padding: 16px; }
+.account-deletion-dialog { width: min(100%, 480px); border: 1px solid #dce7e5; border-radius: 16px; background: white; color: #17312d; box-shadow: 0 16px 48px #102d3026; }
+.account-deletion-dialog .ws-dialog-head { padding: 22px 24px 0; }
+.account-deletion-dialog h2 { font-size: 22px; font-weight: 650; margin: 0; }
+.account-deletion-dialog .ws-dialog-body { padding: 20px 24px 24px; display: grid; gap: 16px; }
+.account-deletion-dialog .ws-muted { color: #526b69; font-size: 14px; line-height: 1.65; margin: 0; }
+.account-deletion-dialog .ws-field { display: grid; gap: 8px; font-size: 13px; }
+.account-deletion-dialog input { min-width: 0; width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #ccdcd8; border-radius: 8px; background: white; }
+.account-deletion-dialog input:focus-visible { outline: 2px solid #009b7d; outline-offset: 2px; }
+.account-deletion .ws-button { min-height: 42px; padding: 10px 14px; border: 1px solid #d7e3df; border-radius: 8px; background: white; font-size: 13px; cursor: pointer; }
+.account-deletion .ws-button.danger { border-color: #f0b8b8; color: #a72337; }
+.account-deletion .ws-button:disabled { opacity: .55; cursor: not-allowed; }
+.account-deletion .ws-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.account-deletion .ws-notice.error { color: #a72337; font-size: 14px; }
+@media(max-width: 480px) { .account-deletion-dialog .ws-dialog-head { padding: 18px 18px 0; } .account-deletion-dialog .ws-dialog-body { padding: 18px; } .account-deletion .ws-dialog-actions button { flex: 1 1 auto; } }

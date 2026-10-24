@@ -1,5 +1,6 @@
 'use client';
 
+import ModalLayer from '../ModalLayer';
 import React, { useState } from 'react';
 import { X, Lock, Key, Mail } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context-email';
@@ -91,6 +92,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
   if (!isOpen) return null;
 
   return (
+    <ModalLayer labelledBy="change-password-title" onClose={handleClose}>
     <div 
       className={`fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 transition-opacity duration-300 ${
         isClosing ? 'opacity-0' : 'opacity-100'
@@ -98,28 +100,28 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
       onClick={handleClose}
     >
       <div 
-        className={`bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden transition-all duration-300 ${
+        className={`lernova-modal-surface min-w-0 bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-y-auto transition-all duration-300 ${
           isClosing ? 'scale-95 opacity-0' : 'scale-100 opacity-100'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="bg-gradient-to-r from-emerald-600 to-teal-600 px-8 py-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center">
+        <div className="bg-gradient-to-r from-emerald-600 to-teal-600 px-4 sm:px-8 py-4 sm:py-6">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 bg-white/20 rounded-xl flex items-center justify-center">
                 <Lock className="w-6 h-6 text-white" />
               </div>
               <div>
-                <h2 className="text-2xl font-bold text-white">Change Password</h2>
+                <h2 id="change-password-title" className="text-xl sm:text-2xl font-bold text-white">Change Password</h2>
                 <p className="text-emerald-50 text-sm mt-1">
                   {step === 'request' ? 'Request verification code' : 'Enter new password'}
                 </p>
               </div>
             </div>
-            <button
+            <button aria-label="Close dialog"
               onClick={handleClose}
-              className="p-2 hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
+              className="p-2 shrink-0 hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
             >
               <X className="w-5 h-5 text-white" />
             </button>
@@ -127,7 +129,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
         </div>
 
         {/* Content */}
-        <div className="p-8">
+        <div className="p-4 sm:p-8">
           {error && (
             <div className="p-4 bg-red-50 border border-red-200 rounded-lg mb-6">
               <p className="text-red-700 text-sm">{error}</p>
@@ -238,5 +240,6 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ isOpen
         </div>
       </div>
     </div>
+    </ModalLayer>
   );
 };

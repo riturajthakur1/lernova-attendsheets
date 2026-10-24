@@ -3,11 +3,13 @@
 import React, { useState } from 'react';
 import { GraduationCap, Users, TrendingUp, AlertCircle, Trash2, Search } from 'lucide-react';
 import { DeleteClassModal } from './DeleteClassModal';
-import { calculateStudentAttendanceForRange, getStatusFromPercentage, getStudentIdentityKey } from '@/lib/statisticsHelper';
+import { calculateStudentAttendanceForRange, getStatusFromPercentage } from '@/lib/statisticsHelper';
 import { Class, Student, AttendanceThresholds } from '@/types';
+import { rosterStudentEntries } from '@/lib/student-identity';
 
 interface AllClassesViewProps {
   classes: Class[];
+  canManageClasses?: boolean;
   onBack: () => void;
   onClassSelect: (id: number) => void;
   onDeleteClass: (classId: number) => void;
@@ -21,6 +23,7 @@ interface AllClassesViewProps {
 
 export const AllClassesView: React.FC<AllClassesViewProps> = ({
   classes,
+  canManageClasses = true,
   onBack,
   onClassSelect,
   onDeleteClass,
@@ -99,21 +102,16 @@ export const AllClassesView: React.FC<AllClassesViewProps> = ({
   // IMPORTANT: We compute from cls.students instead of trusting cls.statistics.
   // Mongo/file backends can have stale or differently-shaped `statistics`, which breaks analytics.
   const calculateOverallStats = () => {
-    const uniqueStudentKeys = new Set<string>();
+    const identities = new Map(rosterStudentEntries(filteredClasses.map(cls => ({...cls}))).map(entry => [entry.student, entry.key]));
+    const uniqueStudentKeys = new Set(identities.values());
+    const riskKeys = new Set<string>();
+    const excellentKeys = new Set<string>();
     let totalAttendanceSum = 0;
     let studentsWithAttendance = 0;
-    let atRiskCount = 0;
-    let excellentCount = 0;
 
     filteredClasses.forEach(cls => {
       const thresholds = cls.thresholds || defaultThresholds;
       const students = cls.students || [];
-      students.forEach(student =>
-        uniqueStudentKeys.add(
-          getStudentIdentityKey(student, cls.enrollment_mode)
-        )
-      );
-
       students.forEach(student => {
         const stats = calculateStudentAttendanceForRange(
           student.attendance,
@@ -135,8 +133,8 @@ export const AllClassesView: React.FC<AllClassesViewProps> = ({
 
         // ✅ Important: don't classify "no data" students as at-risk/excellent
         if (hasAttendance) {
-          if (status === 'risk') atRiskCount++;
-          if (status === 'excellent') excellentCount++;
+          if (status === 'risk') riskKeys.add(identities.get(student) || `roster:${cls.id}:${student.id}`);
+          if (status === 'excellent') excellentKeys.add(identities.get(student) || `roster:${cls.id}:${student.id}`);
         }
       });
     });
@@ -149,8 +147,8 @@ export const AllClassesView: React.FC<AllClassesViewProps> = ({
       totalClasses: filteredClasses.length,
       totalStudents: uniqueStudentKeys.size,
       overallAttendance: overallAttendance.toFixed(1),
-      atRiskCount,
-      excellentCount,
+      atRiskCount: riskKeys.size,
+      excellentCount: excellentKeys.size,
     };
   };
 
@@ -162,21 +160,6 @@ export const AllClassesView: React.FC<AllClassesViewProps> = ({
     class: cls,
     stats: calculateClassStats(cls),
   }));
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'excellent':
-        return { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200', dot: 'bg-emerald-500' };
-      case 'good':
-        return { bg: 'bg-blue-50', text: 'text-blue-700', border: 'border-blue-200', dot: 'bg-blue-500' };
-      case 'moderate':
-        return { bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200', dot: 'bg-amber-500' };
-      case 'risk':
-        return { bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200', dot: 'bg-rose-500' };
-      default:
-        return { bg: 'bg-slate-50', text: 'text-slate-700', border: 'border-slate-200', dot: 'bg-slate-500' };
-    }
-  };
 
   const getAttendanceColor = (attendance: number, thresholds: AttendanceThresholds) => {
     if (attendance >= thresholds.excellent) return 'emerald';
@@ -348,7 +331,7 @@ export const AllClassesView: React.FC<AllClassesViewProps> = ({
                     </div>
 
                     {/* Delete Button - Touch Optimized */}
-                    <button
+                    {canManageClasses && (<button
                       onClick={(e) => {
                         e.stopPropagation();
                         setClassToDelete(cls);
@@ -358,7 +341,7 @@ export const AllClassesView: React.FC<AllClassesViewProps> = ({
                       title="Delete Class"
                     >
                       <Trash2 className="w-4 h-4" />
-                    </button>
+                    </button>)}
                   </div>
 
                   {/* Stats Grid */}

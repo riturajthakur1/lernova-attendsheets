@@ -1,6 +1,11 @@
 'use client';
+import { apiFetch, authorizationHeaders, currentAccessToken, API_URL } from '@/lib/api-client';
 
+
+
+import ModalLayer from './ModalLayer';
 import React, { useState, useEffect } from 'react';
+import { authRequest } from '@/lib/auth-context-email';
 import { 
   X, Smartphone, Check, XCircle, Calendar, User, AlertCircle, 
   RefreshCw, Trash2, Shield, Search, ChevronRight, ArrowLeft 
@@ -63,7 +68,15 @@ interface DeletePayload {
   studentName: string;
 }
 
-export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProps> = ({
+async function fetchDeviceData(tab: Tab) {
+  return tab === 'requests'
+    ? authRequest<{ requests?: DeviceRequest[]; students?: StudentDevice[] }>('/teacher/device-requests')
+    : authRequest<{ requests?: DeviceRequest[]; students?: StudentDevice[] }>('/teacher/student-devices');
+}
+
+export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProps> = (props) => props.isOpen ? <TeacherDeviceRequestsContent {...props} /> : null;
+
+const TeacherDeviceRequestsContent: React.FC<TeacherDeviceRequestsModalProps> = ({
   isOpen,
   onClose,
 }) => {
@@ -87,70 +100,40 @@ export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProp
   });
 
   useEffect(() => {
-    if (isOpen) {
-      loadData();
-    }
-  }, [isOpen, activeTab]);
+    let active = true;
+    fetchDeviceData(activeTab)
+      .then(data => {
+        if (!active) return;
+        if (activeTab === 'requests') setRequests(data.requests || []);
+        else setStudentDevices(data.students || []);
+        setError('');
+      })
+      .catch(error => { if (active) setError(error instanceof Error ? error.message : 'Failed to load data'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [activeTab]);
 
-  useEffect(() => {
+  const changeTab = (tab: Tab) => {
+    if (tab === activeTab) return;
     setDevicesView('list');
     setSelectedStudent(null);
     setSearchQuery('');
-  }, [activeTab]);
+    setError('');
+    setLoading(true);
+    setActiveTab(tab);
+  };
 
   const loadData = async () => {
+    setLoading(true);
+    setError('');
     try {
-      setLoading(true);
-      setError('');
-      
-      const token = sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
-      
-      if (activeTab === 'requests') {
-        await loadRequests(token);
-      } else {
-        await loadStudentDevices(token);
-      }
-    } catch (err) {
-      console.error('Error loading data:', err);
-      setError('Failed to load data');
+      const data = await fetchDeviceData(activeTab);
+      if (activeTab === 'requests') setRequests(data.requests || []);
+      else setStudentDevices(data.students || []);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Failed to load data');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const loadRequests = async (token: string | null) => {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/teacher/device-requests`,
-      {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      }
-    );
-
-    if (response.ok) {
-      const data = await response.json();
-      setRequests(data.requests || []);
-    } else {
-      setError('Failed to load device requests');
-    }
-  };
-
-  const loadStudentDevices = async (token: string | null) => {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/teacher/student-devices`,
-      {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      }
-    );
-
-    if (response.ok) {
-      const data = await response.json();
-      setStudentDevices(data.students || []);
-    } else {
-      setError('Failed to load student devices');
     }
   };
 
@@ -200,16 +183,16 @@ export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProp
       setError('');
       setConfirmModal({ ...confirmModal, isOpen: false });
 
-      const token = sessionStorage.getItem('access_token') || localStorage.getItem('access_token');
+      const token = currentAccessToken();
 
       if (confirmModal.type === 'approve' || confirmModal.type === 'reject') {
         const request = confirmModal.data as DeviceRequest;
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/teacher/device-requests/${request.id}/respond`,
+        const response = await apiFetch(
+          `${API_URL}/teacher/device-requests/${request.id}/respond`,
           {
             method: 'POST',
             headers: {
-              'Authorization': `Bearer ${token}`,
+              ...authorizationHeaders(token),
               'Content-Type': 'application/json'
             },
             body: JSON.stringify({ action: confirmModal.type })
@@ -224,12 +207,12 @@ export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProp
         }
       } else if (confirmModal.type === 'delete') {
         const { studentId, deviceId } = confirmModal.data as DeletePayload;
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/teacher/student-devices/${studentId}/${deviceId}`,
+        const response = await apiFetch(
+          `${API_URL}/teacher/student-devices/${studentId}/${deviceId}`,
           {
             method: 'DELETE',
             headers: {
-              'Authorization': `Bearer ${token}`
+              ...authorizationHeaders(token)
             }
           }
         );
@@ -319,8 +302,9 @@ export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProp
 
   return (
     <>
+      <ModalLayer onClose={onClose} label="Student device requests">
       <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center z-50">
-        <div className="bg-white w-full sm:w-[95vw] sm:max-w-3xl h-[95vh] sm:h-auto sm:max-h-[90vh] sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+        <div className="lernova-modal-surface bg-white w-full max-w-3xl h-full sm:h-auto max-h-full rounded-xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden">
           
           {/* Header */}
           <div className="bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-4 flex-shrink-0">
@@ -358,7 +342,7 @@ export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProp
                 >
                   <RefreshCw className={`w-5 h-5 text-white ${loading ? 'animate-spin' : ''}`} />
                 </button>
-                <button
+                <button aria-label="Close dialog"
                   onClick={onClose}
                   className="p-2 hover:bg-white/20 rounded-lg transition-colors"
                 >
@@ -371,7 +355,7 @@ export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProp
             {(activeTab === 'requests' || devicesView === 'list') && (
               <div className="grid grid-cols-2 gap-2">
                 <button
-                  onClick={() => setActiveTab('requests')}
+                  onClick={() => changeTab('requests')}
                   className={`px-3 py-2.5 rounded-lg font-medium transition-all text-sm ${
                     activeTab === 'requests'
                       ? 'bg-white text-emerald-700 shadow-lg'
@@ -389,7 +373,7 @@ export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProp
                   </div>
                 </button>
                 <button
-                  onClick={() => setActiveTab('devices')}
+                  onClick={() => changeTab('devices')}
                   className={`px-3 py-2.5 rounded-lg font-medium transition-all text-sm ${
                     activeTab === 'devices'
                       ? 'bg-white text-emerald-700 shadow-lg'
@@ -406,7 +390,7 @@ export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProp
           </div>
 
           {/* Content */}
-          <div className="flex-1 overflow-y-auto overscroll-contain">
+          <div className="lernova-modal-content min-h-0 flex-1 overflow-y-auto overscroll-contain">
             <div className="p-4">
               {loading ? (
                 <div className="flex items-center justify-center py-16">
@@ -534,7 +518,7 @@ export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProp
                         className="w-full pl-9 pr-10 py-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                       />
                       {searchQuery && (
-                        <button
+                        <button aria-label="Close dialog"
                           onClick={() => setSearchQuery('')}
                           className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 hover:bg-slate-100 rounded"
                         >
@@ -686,17 +670,19 @@ export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProp
         </div>
       </div>
 
+      </ModalLayer>
       {/* Confirmation Modal */}
       {confirmModal.isOpen && (
+        <ModalLayer onClose={handleCancelConfirmation} labelledBy="device-confirm-title">
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-[60] p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden animate-in fade-in zoom-in duration-200">
+          <div className="lernova-modal-surface bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-y-auto animate-in fade-in zoom-in duration-200">
             {/* Header */}
             <div className={`px-6 py-4 ${
               confirmModal.type === 'approve' ? 'bg-emerald-50' :
               confirmModal.type === 'reject' ? 'bg-rose-50' :
               'bg-amber-50'
             }`}>
-              <h3 className={`text-lg font-bold ${
+              <h3 id="device-confirm-title" className={`text-lg font-bold ${
                 confirmModal.type === 'approve' ? 'text-emerald-900' :
                 confirmModal.type === 'reject' ? 'text-rose-900' :
                 'text-amber-900'
@@ -737,6 +723,7 @@ export const TeacherDeviceRequestsModal: React.FC<TeacherDeviceRequestsModalProp
             </div>
           </div>
         </div>
+        </ModalLayer>
       )}
     </>
   );
