@@ -6,7 +6,6 @@ Attendance management for teachers, students, institutions, department administr
 
 - `sheets-frontend/`: Next.js application, marketing pages, public brand assets, client API utilities.
 - `sheets-backend/`: FastAPI API, MongoDB persistence, authentication, institution workflows.
-- `deployment/`: hosting instructions and public environment templates; private import files are kept locally.
 
 The local workspace also has `Temp/` for reference files, regression tests and verification reports. This folder is not included in this production repository and is not required to run the app.
 
