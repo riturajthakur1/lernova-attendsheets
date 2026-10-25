@@ -14,11 +14,23 @@ def delete_class_data(db, item):
     db.classes.delete_one({'id': item['id'], 'teacher_id': item.get('teacher_id')})
 
 
-def delete_personal_data(db, account):
+def student_class_query(account, enrollments):
+    ids = [str(row['class_id']) for row in enrollments]
+    return {'$or': [
+        {'id': {'$in': ids + [int(value) for value in ids if value.isdigit()]}},
+        {'students.student_id': account['id']},
+        {'students.email': {'$regex': '^' + re.escape(account['email']) + '$', '$options': 'i'}},
+    ]}
+
+
+def delete_personal_data(db, account, institution_id=None):
     """Erase active account data; restricted audit/privacy records retain their policy."""
     identifier, email = account['id'], account['email']
     if account['role'] == 'teacher':
-        for item in db.classes.find({'teacher_id': identifier}):
+        query = {'teacher_id': identifier}
+        if institution_id is not None:
+            query['institution_id'] = institution_id
+        for item in db.classes.find(query):
             delete_class_data(db, item)
         db.students.update_many({'teacher_id': identifier}, {'$unset': {'teacher_id': ''}})
         db.students.update_many({'linked_teacher_id': identifier},
@@ -28,10 +40,10 @@ def delete_personal_data(db, account):
         by_class = {}
         for enrollment in enrollments:
             by_class.setdefault(str(enrollment['class_id']), []).append(enrollment.get('student_record_id'))
-        email_match = {'$regex': '^' + re.escape(email) + '$', '$options': 'i'}
-        ids = list(by_class)
-        classes = db.classes.find({'$or': [{'id': {'$in': ids + [int(value) for value in ids if value.isdigit()]}},
-                                           {'students.student_id': identifier}, {'students.email': email_match}]})
+        query = student_class_query(account, enrollments)
+        if institution_id is not None:
+            query['institution_id'] = institution_id
+        classes = db.classes.find(query)
         for item in classes:
             roster_ids = {str(value) for value in by_class.get(str(item['id']), [])}
             removed = [row['id'] for row in item.get('students', [])
@@ -45,7 +57,8 @@ def delete_personal_data(db, account):
             for name in ('attendance_sessions', 'qr_sessions'):
                 db[name].update_many({'class_id': {'$in': [item['id'], str(item['id'])]}},
                                     {'$pull': {'attendance': {'student_id': {'$in': [identifier, *removed]}}}})
-        db.qr_sessions.update_many({}, {'$pull': {'scanned_students': identifier}})
+        scope = {'institution_id': institution_id} if institution_id is not None else {}
+        db.qr_sessions.update_many(scope, {'$pull': {'scanned_students': identifier}})
         db.enrollments.delete_many({'student_id': identifier})
     for name in ('absence_reasons', 'device_requests', 'enterprise_device_requests'):
         db[name].delete_many({'$or': [{'student_id': identifier}, {'teacher_id': identifier}, {'approver_id': identifier}]})

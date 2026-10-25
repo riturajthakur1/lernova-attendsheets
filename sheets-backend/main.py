@@ -235,7 +235,7 @@ configuration.api_key['api-key'] = BREVO_API_KEY
 # Verification codes are now stored in MongoDB instead of memory
 # This allows the app to work across server restarts and multiple instances
 
-from security_controls import (issue_token, authenticate, install_http_controls, find_account,
+from security_controls import (revoke_student_device, issue_token, authenticate, install_http_controls, find_account,
     consume_reset_code, reset_account_password, public_account, account_collection, validate_roster, consume_mail_budget)
 install_http_controls(app, db, APP_ENV == 'production', cors_kwargs['allow_origins'])
 
@@ -878,20 +878,19 @@ def add_trusted_device(user_id: str, device_info: Dict[str, Any]):
                 "last_seen": datetime.utcnow().isoformat(),
                 "login_count": 1
             }
-            trusted_devices.append(new_device)
+            collection = db.db.users if db.get_user(user_id) else db.db.students
+            query = {"id": user_id, "trusted_devices": user_data.get('trusted_devices', {'$exists': False})}
+            result = collection.update_one(query, {"$push": {"trusted_devices": new_device}})
+            if result.matched_count != 1:
+                raise HTTPException(409, 'Devices changed. Refresh and try again')
         else:
             # Update last seen and increment login count
-            for device in trusted_devices:
-                if device.get("id") == device_info.get("id"):
-                    device["last_seen"] = datetime.now(timezone.utc).isoformat()
-                    device["login_count"] = device.get("login_count", 0) + 1
-                    break
-
-        # Update user data
-        if db.get_user(user_id):
-            db.update_user(user_id, trusted_devices=trusted_devices)
-        else:
-            db.update_student(user_id, {"trusted_devices": trusted_devices})
+            collection = db.db.users if db.get_user(user_id) else db.db.students
+            result = collection.update_one({"id": user_id, "trusted_devices.id": device_info.get('id')},
+                {"$set": {"trusted_devices.$.last_seen": datetime.now(timezone.utc).isoformat()},
+                 "$inc": {"trusted_devices.$.login_count": 1}})
+            if result.matched_count != 1:
+                raise HTTPException(409, 'Device was removed. Refresh and try again')
 
 # ==================== API ENDPOINTS ====================
 
@@ -1269,12 +1268,13 @@ def remove_student_device(
 
         # Remove the device
         trusted_devices = student.get("trusted_devices", [])
-        updated_devices = [d for d in trusted_devices if d.get("id") != device_id]
+        updated_devices = [d for d in trusted_devices if d.get("id", d.get("device_id")) != device_id]
 
         if len(updated_devices) == len(trusted_devices):
             raise HTTPException(status_code=404, detail="Device not found")
 
-        db.db.students.update_one({"id": student_id}, {"$set": {"trusted_devices": updated_devices, "device_initialized": True}, "$inc": {"token_version": 1}})
+        if not revoke_student_device(db.db.students, student_id, device_id):
+            raise HTTPException(404, 'Device not found')
 
         return {
             "success": True,
@@ -1322,12 +1322,13 @@ def remove_student_device(device_id: str, email: str = Depends(verify_token)):
         trusted_devices = student.get("trusted_devices", [])
 
         # Remove the device
-        updated_devices = [d for d in trusted_devices if d.get("id") != device_id]
+        updated_devices = [d for d in trusted_devices if d.get("id", d.get("device_id")) != device_id]
 
         if len(updated_devices) == len(trusted_devices):
             raise HTTPException(status_code=404, detail="Device not found")
 
-        db.db.students.update_one({"id": student_id}, {"$set": {"trusted_devices": updated_devices, "device_initialized": True}, "$inc": {"token_version": 1}})
+        if not revoke_student_device(db.db.students, student_id, device_id):
+            raise HTTPException(404, 'Device not found')
 
         return {
             "success": True,
@@ -1581,139 +1582,34 @@ def update_multi_session_attendance(
     request: MultiSessionAttendanceUpdate,
     email: str = Depends(verify_token)
 ):
-    try:
-
-        # Get user
-        user = db.get_user_by_email(email)
-        if not user:
-            raise HTTPException(status_code=404, detail="User not found")
-
-
-        # Filter valid sessions
-        valid_sessions = [
-            s for s in request.sessions
-            if s.status is not None and s.status in ['P', 'A', 'L']
-        ]
-
-
-        # Get class
-        class_data = db.get_class(user["id"], str(class_id))
+    user = db.get_user_by_email(email)
+    if not user:
+        raise HTTPException(404, 'User not found')
+    with enterprise_service.lock('enrollment:' + str(class_id)):
+        class_data = db.get_class(user['id'], class_id)
         if not class_data:
-            raise HTTPException(status_code=404, detail="Class not found")
+            raise HTTPException(404, 'Class not found')
+        student = enterprise_service.require_attendance_consent(class_data, request.student_id)
+        sessions = [{'id': s.id, 'name': s.name, 'status': s.status} for s in request.sessions if s.status in {'P', 'A', 'L'}]
+        timestamp = datetime.now(timezone.utc).isoformat()
+        path = f'students.$.attendance.{request.date}'
+        update = {'$set': {'updated_at': timestamp}}
+        if sessions:
+            update['$set'][path] = {'sessions': sessions, 'updated_at': timestamp}
+        else:
+            update['$unset'] = {path: ''}
+        # The visible roster omits former students; never save it over the stored roster.
+        query = db._class_filter(class_id, teacher_id=user['id'])
+        query['students.id'] = student['id']
+        if db.classes.update_one(query, update).matched_count != 1:
+            raise HTTPException(409, 'The class changed. Refresh and try again.')
+        updated = db.get_class(user['id'], class_id)
+        updated['statistics'] = db.calculate_class_statistics(updated, str(class_id))
+        db.classes.update_one(db._class_filter(class_id, teacher_id=user['id']),
+                              {'$set': {'statistics': updated['statistics']}})
+    enterprise_service.after_attendance_change(updated)
+    return {'success': True, 'message': f"Attendance updated for {student.get('name', 'Student')}", 'class': updated}
 
-
-        # Find student
-        student_found = False
-        student_name = None
-
-        # Convert request.student_id to string for comparison
-        target_student_id = str(request.student_id)
-
-        for student in class_data['students']:
-            # Convert student ID to string for comparison
-            if str(student['id']) == target_student_id:
-                student_found = True
-                student_name = student.get('name', 'Unknown')
-
-
-                # Initialize attendance
-                if 'attendance' not in student:
-                    student['attendance'] = {}
-
-                # Save or clear attendance
-                if valid_sessions:
-                    student['attendance'][request.date] = {
-                        'sessions': [
-                            {
-                                'id': s.id,
-                                'name': s.name,
-                                'status': s.status
-                            }
-                            for s in valid_sessions
-                        ],
-                        'updated_at': datetime.now(timezone.utc).isoformat()
-                    }
-                else:
-                    if request.date in student['attendance']:
-                        del student['attendance'][request.date]
-
-                break
-
-        if not student_found:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Student not found in class"
-            )
-
-        # Recalculate statistics
-        total_present = 0
-        total_absent = 0
-        total_late = 0
-        total_sessions = 0
-
-        for student in class_data['students']:
-            if 'attendance' in student:
-                for date_key, attendance_data in student['attendance'].items():
-                    if isinstance(attendance_data, dict) and 'sessions' in attendance_data:
-                        for session in attendance_data['sessions']:
-                            total_sessions += 1
-                            if session['status'] == 'P':
-                                total_present += 1
-                            elif session['status'] == 'A':
-                                total_absent += 1
-                            elif session['status'] == 'L':
-                                total_late += 1
-                    elif isinstance(attendance_data, dict) and 'status' in attendance_data:
-                        count = attendance_data.get('count', 1)
-                        total_sessions += count
-                        if attendance_data['status'] == 'P':
-                            total_present += count
-                        elif attendance_data['status'] == 'A':
-                            total_absent += count
-                        elif attendance_data['status'] == 'L':
-                            total_late += count
-                    elif isinstance(attendance_data, str):
-                        total_sessions += 1
-                        if attendance_data == 'P':
-                            total_present += 1
-                        elif attendance_data == 'A':
-                            total_absent += 1
-                        elif attendance_data == 'L':
-                            total_late += 1
-
-        avg_attendance = 0
-        if total_sessions > 0:
-            avg_attendance = ((total_present + total_late) / total_sessions) * 100
-
-        class_data['statistics'] = {
-            'totalStudents': len(class_data['students']),
-            'avgAttendance': round(avg_attendance, 3),
-            'atRiskCount': 0,
-            'excellentCount': 0
-        }
-
-        # Save to database
-        class_data['updated_at'] = datetime.now(timezone.utc).isoformat()
-        class_file = db.get_class_file(user["id"], str(class_id))
-        db.write_json(class_file, class_data)
-        enterprise_service.after_attendance_change(class_data)
-
-
-        return {
-            "success": True,
-            "message": f"Attendance updated for {student_name}",
-            "class": class_data
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to update attendance"
-        )
 
 @app.delete("/classes/{class_id}")
 def delete_class(class_id: str, email: str = Depends(verify_token)):
@@ -1803,13 +1699,14 @@ def update_session_attendance(
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
 
-        success = db.update_session_attendance(
-            user["id"],
-            class_id,
-            request.session_id,
-            request.student_id,
-            request.status
-        )
+        with enterprise_service.lock('enrollment:' + str(class_id)):
+            class_data = db.get_class(user['id'], class_id)
+            if not class_data:
+                raise HTTPException(404, 'Class not found')
+            enterprise_service.require_attendance_consent(class_data, request.student_id)
+            success = db.update_session_attendance(
+                user['id'], class_id, request.session_id, request.student_id, request.status
+            )
 
         if not success:
             raise HTTPException(status_code=404, detail="Session not found")

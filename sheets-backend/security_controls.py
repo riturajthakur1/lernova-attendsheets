@@ -176,11 +176,27 @@ def find_account(db, email, role=None):
     return None
 
 
+def revoke_student_device(collection, student_id, device_id):
+    """Remove either stored identifier format without replacing a device snapshot."""
+    removed = False
+    for field in ('id', 'device_id'):
+        result = collection.update_one(
+            {'id': student_id, f'trusted_devices.{field}': device_id},
+            {'$pull': {'trusted_devices': {field: device_id}},
+             '$set': {'device_initialized': True}, '$inc': {'token_version': 1}},
+        )
+        removed = removed or result.matched_count > 0
+    return removed
+
+
 def issue_token(db, data, secret, algorithm, lifetime):
     claims = data.copy()
     account = find_account(db, claims.get('sub', ''), claims.get('role'))
     if not account:
         raise HTTPException(401, 'Account no longer exists')
+    if (claims.get('uid', account['id']) != account['id'] or
+            claims.get('token_version', account.get('token_version', 0)) != account.get('token_version', 0)):
+        raise HTTPException(401, 'Your credentials changed. Please sign in again.')
     now = datetime.now(timezone.utc)
     claims.update(sub=account['email'], uid=account['id'], role=account['role'],
                   token_version=account.get('token_version', 0), iat=now, exp=now + lifetime,

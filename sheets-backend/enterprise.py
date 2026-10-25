@@ -450,7 +450,9 @@ class EnterpriseService:
             fail(503, "Verification email could not be sent. Please try again later.")
 
     def authenticate_response(self, account, response, device_pending=False, device_id=None, persistent=False):
-        claims = {"sub": account["email"], "role": account["role"]}
+        # Bind issuance to the identity/version whose credentials were verified.
+        claims = {"sub": account["email"], "role": account["role"],
+                  "uid": account["id"], "token_version": account.get("token_version", 0)}
         if device_id:
             claims["device_id"] = device_id
         if device_pending:
@@ -492,6 +494,28 @@ class EnterpriseService:
         payload.update({"teacher_id": teacher["id"], "institution_id": institution_id, "department_id": department_id})
         return payload
 
+    def require_attendance_consent(self, class_doc, student_id):
+        row = next((row for row in class_doc.get('students', []) if str(row.get('id')) == str(student_id)), None)
+        if row is None:
+            fail(404, 'Student not found in class.')
+        record_ids = [row['id'], str(row['id'])]
+        if str(row['id']).isdigit():
+            record_ids.append(int(row['id']))
+        links = list(self.db.enrollments.find({
+            'class_id': {'$in': [class_doc['id'], str(class_doc['id'])]},
+            'student_record_id': {'$in': record_ids},
+        }))
+        identifiers = [link['student_id'] for link in links]
+        if row.get('student_id'):
+            identifiers.append(row['student_id'])
+        query = {'$or': [{'id': {'$in': identifiers}}]}
+        if row.get('email'):
+            query['$or'].append({'email': str(row['email']).strip().lower()})
+        from privacy import require_child_consent
+        for student in self.db.students.find(query):
+            require_child_consent(self, student)
+        return row
+
     def before_class_update(self, account, existing, payload):
         self.scoped_class(account, existing["id"])
         self.require(account, {"teacher", "owner", "hod"})
@@ -513,11 +537,12 @@ class EnterpriseService:
         if 'students' in payload:
             old_rows = {str(row['id']): row for row in existing.get('students', [])}
             for row in payload['students']:
-                if row.get('attendance') != old_rows.get(str(row['id']), {}).get('attendance') and row.get('email'):
-                    child = self.db.students.find_one({'email': str(row['email']).lower(), 'privacy.age_band': 'under18'})
-                    if child:
-                        from privacy import require_child_consent
-                        require_child_consent(self, child)
+                if row.get('attendance') != old_rows.get(str(row['id']), {}).get('attendance'):
+                    previous = old_rows.get(str(row['id']))
+                    if previous:
+                        self.require_attendance_consent({**existing, 'students': [previous]}, row['id'])
+                    if not previous or any(row.get(key) != previous.get(key) for key in ('student_id', 'email')):
+                        self.require_attendance_consent({**existing, 'students': [row]}, row['id'])
         teacher_id = payload.get('teacher_id', existing.get('teacher_id'))
         if not teacher_id:
             fail(409, 'Assign a teacher to this class before changing it.')
@@ -1054,8 +1079,10 @@ def register_enterprise(app, db, verify_token, get_password_hash, verify_passwor
                 if person['role'] == 'teacher' and service.db.classes.find_one({'teacher_id': identifier, 'institution_id': {'$ne': tenant}}):
                     fail(409, 'This teacher has classes outside this institution. Remove their membership instead.')
                 if person['role'] == 'student':
-                    enrolled = [str(row['class_id']) for row in service.db.enrollments.find({'student_id': identifier})]
-                    if service.db.classes.find_one({'id': {'$in': enrolled + [int(value) for value in enrolled if value.isdigit()]}, 'institution_id': {'$ne': tenant}}):
+                    from account_lifecycle import student_class_query
+                    query = student_class_query(person, service.db.enrollments.find({'student_id': identifier}))
+                    query['institution_id'] = {'$ne': tenant}
+                    if service.db.classes.find_one(query):
                         fail(409, 'This student has classes outside this institution. Remove their membership instead.')
             if person.get('institution_id') != tenant:
                 fail(404, 'Account not found in your workspace.')
@@ -1107,7 +1134,7 @@ def register_enterprise(app, db, verify_token, get_password_hash, verify_passwor
             service.collection(person).update_one({'id': identifier}, {'$unset': {'institution_id': '', 'department_id': '', 'batch_id': '', 'linked_teacher_id': ''}, '$inc': {'token_version': 1}, '$addToSet': {'removed_institution_ids': tenant}, '$set': {'updated_at': now()}})
             if permanent:
                 from account_lifecycle import delete_personal_data
-                delete_personal_data(service.db, person)
+                delete_personal_data(service.db, person, institution_id=tenant)
                 service.audit(account, 'account.deleted', identifier, role=person['role'])
                 return {'message': 'Account deleted. Institutional historical records remain subject to retention policy.'}
             service.audit(account, 'member.removed', identifier, role=person['role'])
@@ -1359,6 +1386,9 @@ def register_enterprise(app, db, verify_token, get_password_hash, verify_passwor
             item = service.db.enterprise_device_requests.find_one({"id": identifier, "status": "pending"})
             if not item:
                 fail(409, "This request has already been reviewed.")
+            if item['approver_id'] != account['id']:
+                fail(403, "Only the selected approver can review this request.")
+            student = service.scoped_person(account, item['student_id'])
             if payload["action"] == "approve":
                 fresh = service.db.students.find_one({"id": student["id"]})
                 devices = fresh.get("trusted_devices", [])
@@ -1373,7 +1403,8 @@ def register_enterprise(app, db, verify_token, get_password_hash, verify_passwor
     @app.delete("/enterprise/devices/{identifier}")
     def remove_device(identifier: str, account=Depends(authenticated)):
         service.require(account, {"student"})
-        service.db.students.update_one({"id": account["id"]}, {"$pull": {"trusted_devices": {"$or": [{"id": identifier}, {"device_id": identifier}]}}, "$set": {"device_initialized": True}, "$inc": {"token_version": 1}})
+        from security_controls import revoke_student_device
+        revoke_student_device(service.db.students, account["id"], identifier)
         service.audit(account, "device.removed", identifier)
         return {"success": True, "message": "Device removed. Sign in again to continue."}
 
@@ -1391,7 +1422,8 @@ def register_enterprise(app, db, verify_token, get_password_hash, verify_passwor
         student = service.scoped_person(account, student_id)
         if student["role"] != "student":
             fail(422, "Select a student device.")
-        service.db.students.update_one({"id": student_id}, {"$pull": {"trusted_devices": {"$or": [{"id": identifier}, {"device_id": identifier}]}}, "$set": {"device_initialized": True}, "$inc": {"token_version": 1}})
+        from security_controls import revoke_student_device
+        revoke_student_device(service.db.students, student_id, identifier)
         service.audit(account, "device.removed_by_administrator", identifier, student_id=student_id)
         return {"success": True}
 

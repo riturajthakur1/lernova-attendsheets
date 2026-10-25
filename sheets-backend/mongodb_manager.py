@@ -642,6 +642,15 @@ class MongoDBManager:
         stored_class_id = existing_class.get("id")
         rel_class_id = self._class_rel_id(stored_class_id)
 
+        statistics_students = class_data.get('students', existing_class.get('students', []))
+        if 'students' not in class_data:
+            class_data['students'] = existing_class.get('students', [])
+        elif existing_class.get('enrollment_mode') in {'enrollment_via_id', 'link_based_enrollment'}:
+            # Enrollment controls membership; filtered attendance sheets omit historical rows.
+            submitted = {str(row['id']) for row in class_data['students']}
+            class_data['students'] = class_data['students'] + [
+                row for row in existing_class.get('students', []) if str(row['id']) not in submitted
+            ]
 
         # Handle student deletions - use ALL students from database, not filtered
         old_student_ids = {s.get("id") for s in existing_class.get("students", [])}
@@ -670,7 +679,8 @@ class MongoDBManager:
         class_data["updated_at"] = datetime.utcnow().isoformat()
         class_data["teacher_id"] = user_id
         class_data["id"] = stored_class_id
-        class_data["statistics"] = self.calculate_class_statistics(class_data, rel_class_id)
+        class_data["statistics"] = self.calculate_class_statistics(
+            {**class_data, 'students': statistics_students}, rel_class_id)
 
 
         result = self.classes.update_one(
@@ -1214,29 +1224,9 @@ class MongoDBManager:
             if not has_access:
                 return False
             
-            # Get student
-            student = self.students.find_one({"id": student_id}, {"_id": 0})
-            if not student:
-                return False
-            
-            # Remove the device
-            trusted_devices = student.get("trusted_devices", [])
-            updated_devices = [d for d in trusted_devices if d.get("id") != device_id]
-            
-            if len(updated_devices) == len(trusted_devices):
-                return False
-            
-            # Update student
-            result = self.students.update_one(
-                {"id": student_id},
-                {"$set": {
-                    "trusted_devices": updated_devices,
-                    "updated_at": datetime.utcnow().isoformat()
-                }}
-            )
-            
-            return result.modified_count > 0
-        
+            from security_controls import revoke_student_device
+            return revoke_student_device(self.students, student_id, device_id)
+
         except Exception as e:  # ✅ ADD THIS
             return False
     
