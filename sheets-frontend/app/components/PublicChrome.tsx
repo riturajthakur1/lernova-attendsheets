@@ -4,30 +4,87 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
-import { Instagram, Linkedin, Menu, X } from 'lucide-react';
+import { ArrowRight, Building2, ChevronDown, Globe, Menu, QrCode, X } from 'lucide-react';
 import { dashboardPath, useAuth } from '@/lib/auth-context-email';
-import { LERNOVA_SOCIALS, LERNOVA_TEAM, LERNOVA_UNIVERSITY } from '@/lib/brand';
+import { LERNOVA_SOCIALS } from '@/lib/brand';
 import './lernova-public.css';
+import './PublicHeader.css';
+import './PublicFooter.css';
 
 export function LernovaBrand() {
   return <Link href="/" className="ln-brand" aria-label="Lernova Attendsheets home"><Image src="/logo.png" alt="" width={38} height={38} priority /><span><strong>Lernova</strong><small>Attendsheets</small></span></Link>;
 }
 
 export function PublicChrome({ children, footerVariant = 'default' }: { children: ReactNode; footerVariant?: 'default' | 'about' }) {
-  const [open, setOpen] = useState(false);
   const pathname = usePathname();
+  const [openAtPath, setOpenAtPath] = useState<string | null>(null);
+  const [bannerVisible, setBannerVisible] = useState(true);
+  const [resourcesAtPath, setResourcesAtPath] = useState<string | null>(null);
+  const [scrolled, setScrolled] = useState(false);
+  const open = openAtPath === pathname;
+  const resourcesOpen = resourcesAtPath === pathname;
   const { user, isAuthenticated } = useAuth();
-  const navigation = useRef<HTMLDivElement>(null);
+  const navigation = useRef<HTMLElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const resourcesButton = useRef<HTMLButtonElement>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const workspacePath = dashboardPath(user?.role);
 
   useEffect(() => {
-    if (!open) return;
+    return () => {
+      if (closeTimer.current) clearTimeout(closeTimer.current);
+    };
+  }, []);
+
+  const openResources = () => {
+    if (closeTimer.current) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+    setResourcesAtPath(pathname);
+  };
+
+  const scheduleCloseResources = () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => {
+      setResourcesAtPath(null);
+    }, 140);
+  };
+
+  const closeResourcesNow = () => {
+    if (closeTimer.current) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+    setResourcesAtPath(null);
+  };
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!open && !resourcesOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setOpen(false); menuButton.current?.focus(); }
+      if (event.key === 'Escape') {
+        if (resourcesOpen) {
+          setResourcesAtPath(null);
+          resourcesButton.current?.focus();
+        }
+        if (open) {
+          setOpenAtPath(null);
+          menuButton.current?.focus();
+        }
+      }
     };
     const closeOutside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !navigation.current?.contains(event.target)) setOpen(false);
+      if (event.target instanceof Node && !navigation.current?.contains(event.target)) {
+        setOpenAtPath(null);
+        setResourcesAtPath(null);
+      }
     };
     document.addEventListener('keydown', closeOnEscape);
     document.addEventListener('pointerdown', closeOutside);
@@ -35,35 +92,273 @@ export function PublicChrome({ children, footerVariant = 'default' }: { children
       document.removeEventListener('keydown', closeOnEscape);
       document.removeEventListener('pointerdown', closeOutside);
     };
-  }, [open]);
+  }, [open, resourcesOpen]);
 
   return (
     <div className="public-site">
       <a href="#main-content" className="ln-skip-link">Skip to content</a>
-      <header className="ln-header">
-        <div className="ln-container ln-nav" ref={navigation}>
-          <LernovaBrand />
-          <button ref={menuButton} type="button" className="ln-mobile-toggle" aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open} aria-controls="public-menu" onClick={() => setOpen(!open)}>{open ? <X size={22} aria-hidden="true" /> : <Menu size={22} aria-hidden="true" />}</button>
-          <Link href={isAuthenticated ? workspacePath : '/auth?mode=signup'} className="ln-btn ln-header-cta">{isAuthenticated ? 'Workspace' : 'Get started'}</Link>
-          <nav id="public-menu" className={`ln-nav-links ${open ? 'open' : ''}`} aria-label="Main navigation">
-            {[['/', 'Product'], ['/pricing', 'Pricing'], ['/about', 'About'], ['/contact', 'Contact']].map(([href, label]) => <Link key={href} href={href} aria-current={pathname === href ? 'page' : undefined} onClick={() => setOpen(false)}>{label}</Link>)}
-            {isAuthenticated ? <Link href={workspacePath} className="ln-btn">Open workspace</Link> : <><Link href="/auth">Sign in</Link><Link href="/auth?mode=signup" className="ln-btn">Get started</Link></>}
-          </nav>
+      {bannerVisible && (
+        <div className="nt-announcement" role="region" aria-label="Announcement">
+          <div className="nt-announcement-inner">
+            <span className="nt-badge-new">New</span>
+            <span>Introducing Anti-Proxy QR Attendance</span>
+            <Link href="/about" className="nt-announcement-link">
+              Learn more <ArrowRight size={13} strokeWidth={2.2} aria-hidden="true" />
+            </Link>
+          </div>
+          <button
+            type="button"
+            className="nt-announcement-close"
+            aria-label="Dismiss announcement"
+            onClick={() => setBannerVisible(false)}
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
         </div>
+      )}
+      <header className={`nt-header ${scrolled ? 'scrolled' : ''}`} ref={navigation}>
+        <nav className="nt-nav" aria-label="Main navigation">
+          <div className="nt-nav-left">
+            <Link href="/" className="nt-nav-link" aria-current={pathname === '/' ? 'page' : undefined}>
+              Product
+            </Link>
+            <Link href="/about" className="nt-nav-link" aria-current={pathname === '/about' ? 'page' : undefined}>
+              About
+            </Link>
+            <Link href="/onboarding" className="nt-nav-link" aria-current={pathname === '/onboarding' ? 'page' : undefined}>
+              Institutions
+            </Link>
+            <div
+              className="nt-dropdown"
+              onMouseEnter={openResources}
+              onMouseLeave={scheduleCloseResources}
+            >
+              <button
+                ref={resourcesButton}
+                type="button"
+                className="nt-nav-link"
+                aria-expanded={resourcesOpen}
+                aria-haspopup="true"
+                aria-controls="nt-resources-menu"
+                onClick={() => (resourcesOpen ? closeResourcesNow() : openResources())}
+              >
+                Resources <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <Link href="/" className="nt-nav-center" aria-label="Lernova Attendsheets home">
+            <Image src="/logo.png" alt="" width={32} height={32} priority />
+          </Link>
+
+          <div className="nt-nav-right">
+            <div className="nt-nav-right-desktop">
+              <Link href="/pricing" className="nt-nav-link" aria-current={pathname === '/pricing' ? 'page' : undefined}>
+                Pricing
+              </Link>
+              {isAuthenticated ? (
+                <Link href="/contact" className="nt-nav-link" aria-current={pathname === '/contact' ? 'page' : undefined}>
+                  Contact
+                </Link>
+              ) : (
+                <Link href="/auth" className="nt-nav-link" aria-current={pathname === '/auth' ? 'page' : undefined}>
+                  Sign in
+                </Link>
+              )}
+              <Link href={isAuthenticated ? workspacePath : '/auth?mode=signup'} className="nt-pill-cta">
+                {isAuthenticated ? 'Open Lernova' : 'Get started'}
+              </Link>
+            </div>
+
+            <div className="nt-mobile-actions">
+              <Link href={isAuthenticated ? workspacePath : '/auth?mode=signup'} className="nt-pill-cta">
+                {isAuthenticated ? 'Open Lernova' : 'Get started'}
+              </Link>
+              <button
+                ref={menuButton}
+                type="button"
+                className="nt-mobile-toggle"
+                aria-label={open ? 'Close menu' : 'Open menu'}
+                aria-expanded={open}
+                aria-controls="public-menu"
+                onClick={() => setOpenAtPath((prev) => (prev === pathname ? null : pathname))}
+              >
+                {open ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+              </button>
+            </div>
+          </div>
+
+          {resourcesOpen && (
+            <div
+              id="nt-resources-menu"
+              className="nt-mega-menu"
+              onMouseEnter={openResources}
+              onMouseLeave={scheduleCloseResources}
+            >
+              <div className="nt-mega-grid">
+                <div>
+                  <h3 className="nt-mega-heading">Lernova for</h3>
+                  <div className="nt-mega-primary-list">
+                    <Link href="/onboarding" onClick={closeResourcesNow}>Institutions</Link>
+                    <Link href="/auth?role=hod" onClick={closeResourcesNow}>Departments &amp; HODs</Link>
+                    <Link href="/auth?mode=signup" onClick={closeResourcesNow}>Teachers</Link>
+                    <Link href="/auth?mode=signup&role=student" onClick={closeResourcesNow}>Students</Link>
+                  </div>
+                </div>
+                <div>
+                  <h3 className="nt-mega-heading">Discover</h3>
+                  <div className="nt-mega-list">
+                    <Link href="/#features" onClick={closeResourcesNow}>QR attendance</Link>
+                    <Link href="/pricing" onClick={closeResourcesNow}>Plans &amp; limits</Link>
+                    <Link href="/onboarding" onClick={closeResourcesNow}>Institution setup</Link>
+                    <Link href="/about" onClick={closeResourcesNow}>About Lernova</Link>
+                    <Link href="/privacy" onClick={closeResourcesNow}>Privacy &amp; security</Link>
+                    <Link href="/terms" onClick={closeResourcesNow}>Terms of service</Link>
+                  </div>
+                </div>
+                <div>
+                  <h3 className="nt-mega-heading">Learn</h3>
+                  <div className="nt-mega-list">
+                    <Link href="/about" onClick={closeResourcesNow}>How Lernova works</Link>
+                    <Link href="/guardian-consent" onClick={closeResourcesNow}>Guardian consent</Link>
+                    <Link href="/contact" onClick={closeResourcesNow}>Contact support</Link>
+                  </div>
+                </div>
+              </div>
+              <div className="nt-mega-footer">
+                <div className="nt-mega-footer-item">
+                  <QrCode size={15} strokeWidth={1.8} aria-hidden="true" />
+                  <span>New: Anti-proxy rotating QR &amp; device lock.</span>
+                  <Link href="/about" className="nt-mega-footer-cta" onClick={closeResourcesNow}>
+                    See how it works <ArrowRight size={13} aria-hidden="true" />
+                  </Link>
+                </div>
+                <Link href="/onboarding" className="nt-mega-footer-link" onClick={closeResourcesNow}>
+                  <Building2 size={15} strokeWidth={1.8} aria-hidden="true" />
+                  <span>Set up your <strong>institution</strong></span>
+                  <ArrowRight size={13} aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
+          )}
+        </nav>
+
+        {open && (
+          <div id="public-menu" className="nt-mobile-drawer">
+            <Link href="/" aria-current={pathname === '/' ? 'page' : undefined} onClick={() => setOpenAtPath(null)}>
+              Product
+            </Link>
+            <Link href="/about" aria-current={pathname === '/about' ? 'page' : undefined} onClick={() => setOpenAtPath(null)}>
+              About
+            </Link>
+            <Link href="/onboarding" aria-current={pathname === '/onboarding' ? 'page' : undefined} onClick={() => setOpenAtPath(null)}>
+              Institutions
+            </Link>
+            <Link href="/pricing" aria-current={pathname === '/pricing' ? 'page' : undefined} onClick={() => setOpenAtPath(null)}>
+              Pricing
+            </Link>
+            <div className="nt-mobile-section-label">Resources</div>
+            <Link href="/privacy" aria-current={pathname === '/privacy' ? 'page' : undefined} onClick={() => setOpenAtPath(null)}>
+              Privacy &amp; security
+            </Link>
+            <Link href="/guardian-consent" aria-current={pathname === '/guardian-consent' ? 'page' : undefined} onClick={() => setOpenAtPath(null)}>
+              Guardian consent
+            </Link>
+            <Link href="/terms" aria-current={pathname === '/terms' ? 'page' : undefined} onClick={() => setOpenAtPath(null)}>
+              Terms of service
+            </Link>
+            <Link href="/contact" aria-current={pathname === '/contact' ? 'page' : undefined} onClick={() => setOpenAtPath(null)}>
+              Contact support
+            </Link>
+            <div className="nt-mobile-divider" />
+            {isAuthenticated ? (
+              <Link href={workspacePath} onClick={() => setOpenAtPath(null)}>
+                Open Lernova
+              </Link>
+            ) : (
+              <Link href="/auth" aria-current={pathname === '/auth' ? 'page' : undefined} onClick={() => setOpenAtPath(null)}>
+                Sign in
+              </Link>
+            )}
+          </div>
+        )}
       </header>
       <main id="main-content" tabIndex={-1}>{children}</main>
-      <footer className={`ln-footer ${footerVariant === 'about' ? 'ln-footer-about' : ''}`}>
-        <div className="ln-container">
-          <div className="ln-footer-grid">
-            <div><LernovaBrand /><p className="ln-muted ln-footer-caption">A clearer picture of every class.</p><p className="ln-muted ln-footer-copyright">Lernova Attendsheets by Lernova © {new Date().getFullYear()}. All rights reserved.</p></div>
-            <nav className="ln-footer-links" aria-label="Footer"><Link href="/pricing">Plans</Link><Link href="/about">About</Link><Link href="/contact">Contact</Link><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link></nav>
+      <footer className={`nt-footer ${footerVariant === 'about' ? 'nt-footer-about' : ''}`}>
+        <div className="nt-footer-inner">
+          <div className="nt-footer-grid">
+            <div className="nt-footer-brand-col">
+              <Link href="/" className="nt-footer-logo" aria-label="Lernova Attendsheets home">
+                <Image src="/logo.png" alt="" width={30} height={30} />
+                <span>Lernova</span>
+              </Link>
+            </div>
+
+            <div className="nt-footer-col">
+              <h3>Product</h3>
+              <ul>
+                <li><Link href="/#features">Features</Link></li>
+                <li><Link href="/#features">QR attendance</Link></li>
+                <li><Link href="/pricing">Plans &amp; pricing</Link></li>
+                <li><Link href="/onboarding">Institution setup</Link></li>
+                <li><Link href="/demo">Request a demo</Link></li>
+                <li><Link href="/auth">Sign in</Link></li>
+              </ul>
+              <Link href="/about" className="nt-footer-more">
+                Explore more <ArrowRight size={13} aria-hidden="true" />
+              </Link>
+            </div>
+
+            <div className="nt-footer-col">
+              <h3>Resources</h3>
+              <ul>
+                <li><Link href="/about">How Lernova works</Link></li>
+                <li><Link href="/guardian-consent">Guardian consent</Link></li>
+                <li><Link href="/privacy">Privacy &amp; security</Link></li>
+                <li><Link href="/privacy/requests">Privacy requests</Link></li>
+                <li><Link href="/contact">Contact support</Link></li>
+              </ul>
+            </div>
+
+            <div className="nt-footer-col">
+              <h3>Company</h3>
+              <ul>
+                <li><Link href="/about">About Lernova</Link></li>
+                <li><Link href="/terms">Terms of service</Link></li>
+                <li><Link href="/privacy">Privacy policy</Link></li>
+                <li>
+                  <a href={LERNOVA_SOCIALS.instagram} target="_blank" rel="noopener noreferrer">
+                    Instagram
+                  </a>
+                </li>
+                <li>
+                  <a href={LERNOVA_SOCIALS.linkedin} target="_blank" rel="noopener noreferrer">
+                    LinkedIn
+                  </a>
+                </li>
+              </ul>
+            </div>
+
+            <div className="nt-footer-col">
+              <h3>Lernova for</h3>
+              <ul>
+                <li><Link href="/onboarding">Institutions</Link></li>
+                <li><Link href="/auth?role=hod">Departments &amp; HODs</Link></li>
+                <li><Link href="/auth?mode=signup">Teachers</Link></li>
+                <li><Link href="/auth?mode=signup&role=student">Students</Link></li>
+              </ul>
+            </div>
           </div>
-          <div className="ln-footer-credits">
-            <p>By {LERNOVA_TEAM.join(' · ')}<span>Students at {LERNOVA_UNIVERSITY}</span></p>
-            <nav className="ln-social-links" aria-label="Lernova social media">
-              <a href={LERNOVA_SOCIALS.instagram} target="_blank" rel="noopener noreferrer" aria-label="Lernova on Instagram (opens in a new tab)"><Instagram size={18} aria-hidden="true" /></a>
-              <a href={LERNOVA_SOCIALS.linkedin} target="_blank" rel="noopener noreferrer" aria-label="Lernova on LinkedIn (opens in a new tab)"><Linkedin size={18} aria-hidden="true" /></a>
-            </nav>
+
+          <div className="nt-footer-bottom">
+            <p className="nt-footer-copy">© {new Date().getFullYear()} Lernova</p>
+            <Link href="/privacy" className="nt-footer-legal-link">
+              Privacy &amp; terms
+            </Link>
+            <span className="nt-footer-locale">
+              <Globe size={14} strokeWidth={1.8} aria-hidden="true" />
+              <span>English</span>
+            </span>
           </div>
         </div>
       </footer>

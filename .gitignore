@@ -7,3 +7,4 @@
 **/.pytest_cache/
 # Local verification, references, captures and archived experiments are not published.
 Temp/
+**/.DS_Store

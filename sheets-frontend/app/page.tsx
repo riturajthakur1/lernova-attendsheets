@@ -1,12 +1,84 @@
+import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowRight, BookOpen, Building2, Check, ClipboardList, GraduationCap, PencilLine, QrCode, Upload, UsersRound } from 'lucide-react';
+import { FeatureDeck } from './components/FeatureDeck';
 import { PublicChrome } from './components/PublicChrome';
+import { SilkMeshLettering } from './components/SilkMeshLettering';
+import { SmoothScroll } from './components/SmoothScroll';
+import './home.css';
 
-const features = [
-  { icon: PencilLine, title: 'Manual entry', description: 'Mark attendance quickly in class or on the go.' },
-  { icon: QrCode, title: 'QR attendance', description: 'Let students check in with a class QR code.' },
-  { icon: Upload, title: 'Import from file', description: 'Bring in attendance from existing records.' },
-];
 export default function Home() {
-  return <PublicChrome><div className="ln-container"><section className="ln-home-hero"><div className="ln-home-copy"><div className="ln-home-tag">Simple. Reliable. Built for Indian classrooms.</div><h1>Every student.<br className="ln-mobile-break"/> Every session.<br/><span>Accounted for.</span></h1><p>Lernova Attendsheets helps teachers and institutions manage classroom attendance with less effort and more time for what matters — teaching.</p><div className="ln-actions"><Link className="ln-btn" href="/auth?mode=signup">Get started <ArrowRight size={16}/></Link><Link className="ln-btn secondary" href="#features">Explore features</Link></div><div className="ln-home-assurance"><Check size={13}/>Start free with your own classroom. No card required.</div></div><div className="ln-home-product"><div className="ln-preview" aria-label="Attendance workspace illustration"><div className="ln-home-preview-controls"><span><BookOpen size={14}/>Your first class</span><span>Attendance</span><Link className="ln-btn" href="/auth?mode=signup">Mark attendance</Link></div><div className="ln-home-preview-metrics"><div><small>Total</small><strong>0</strong></div><div><small><i className="present"/>Present</small><strong>0</strong></div><div><small><i className="absent"/>Absent</small><strong>0</strong></div><div><small><i className="pending"/>Pending</small><strong>0</strong></div></div><div className="ln-home-table-head"><span>#</span><span>Student name</span><span>Roll no.</span><span>Attendance</span></div><div className="ln-home-empty"><ClipboardList size={35}/><strong>Ready for your first class</strong><p>Create your class and add students to begin.<br/>Your real attendance records will appear here.</p></div></div><p className="ln-preview-caption">Workspace illustration · your account starts with your own data</p></div><div id="features" className="ln-home-features">{features.map(item => <article key={item.title}><span className="ln-home-feature-icon"><item.icon size={25}/></span><h2>{item.title}</h2><p>{item.description}</p><ArrowRight size={16} className="ln-feature-arrow"/></article>)}</div></section></div><section className="ln-home-trust"><div className="ln-container"><p>For educators and institutions across India</p><div>{[{ icon: GraduationCap, label: 'Schools' }, { icon: Building2, label: 'Colleges' }, { icon: UsersRound, label: 'Coaching centres' }, { icon: BookOpen, label: 'Skill institutes' }, { icon: Building2, label: 'Academic departments' }].map(item => <span key={item.label}><item.icon size={27}/>{item.label}</span>)}</div></div></section></PublicChrome>;
+  return (
+    <PublicChrome>
+      <SmoothScroll>
+        <div className="nt-home">
+          <section className="nt-hero-shell">
+            <div className="nt-home-container">
+              <div className="nt-hero-copy">
+                <h1>
+                  Precision attendance
+                  <br />
+                  for modern classrooms.
+                </h1>
+                <p>
+                  Lernova turns classroom check-ins into verified records with anti-proxy QR and live insights.
+                </p>
+                <div className="nt-hero-actions">
+                  <Link className="nt-hero-btn-primary" href="/auth?mode=signup">
+                    Get Lernova free
+                  </Link>
+                  <Link className="nt-hero-btn-secondary" href="/demo">
+                    Request a demo
+                  </Link>
+                </div>
+              </div>
+
+              <div className="nt-hero-stage">
+                <div className="nt-hero-window">
+                  <div className="nt-hero-window-bar" aria-hidden="true">
+                    <div className="nt-window-dots">
+                      <span />
+                      <span />
+                      <span />
+                    </div>
+                    <span className="nt-window-title">Lernova Attendsheets · Overview</span>
+                  </div>
+                  <Image
+                    src="/hero-dashboard.png"
+                    alt="Lernova Attendsheets workspace overview showing active classes, attendance trend, and quick actions"
+                    width={1024}
+                    height={584}
+                    priority
+                    unoptimized
+                    className="nt-hero-screenshot"
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="nt-lightweight-section" aria-label="Light as air" data-scroll-reveal>
+            <div className="nt-home-container">
+              <SilkMeshLettering text="Light as air" />
+            </div>
+          </section>
+
+          <FeatureDeck />
+
+          <section className="nt-closing-cta" data-scroll-reveal>
+            <div className="nt-home-container">
+              <h2>Join the new way of teaching.</h2>
+              <div className="nt-hero-actions">
+                <Link className="nt-hero-btn-primary" href="/auth?mode=signup">
+                  Get Lernova free
+                </Link>
+                <Link className="nt-hero-btn-secondary" href="/demo">
+                  Request a demo
+                </Link>
+              </div>
+            </div>
+          </section>
+        </div>
+      </SmoothScroll>
+    </PublicChrome>
+  );
 }

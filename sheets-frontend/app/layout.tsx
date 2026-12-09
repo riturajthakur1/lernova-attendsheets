@@ -1,13 +1,39 @@
 import { headers } from "next/headers";
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist_Mono, Inter, Newsreader } from "next/font/google";
 import { AuthProvider } from "@/lib/auth-context-email";
 import { NetworkStatus } from './components/NetworkStatus';
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+// Notion serves Inter (variable, with optical sizing) as NotionInter across
+// notion.com for headings, navigation, and UI body text.
+const inter = Inter({
+  variable: "--font-inter",
   subsets: ["latin"],
+  style: ["normal", "italic"],
+  axes: ["opsz"],
+  display: "swap",
+  fallback: [
+    "-apple-system",
+    "BlinkMacSystemFont",
+    "Segoe UI",
+    "Helvetica",
+    "Apple Color Emoji",
+    "Arial",
+    "sans-serif",
+    "Segoe UI Emoji",
+    "Segoe UI Symbol",
+  ],
+});
+
+// Optical-size editorial serif standing in for Notion's commercial Lyon Text.
+const newsreader = Newsreader({
+  variable: "--font-newsreader",
+  subsets: ["latin"],
+  style: ["normal", "italic"],
+  axes: ["opsz"],
+  display: "swap",
+  fallback: ["Georgia", "serif"],
 });
 
 const geistMono = Geist_Mono({
@@ -29,7 +55,7 @@ export default async function RootLayout({
   return (
     <html lang="en">
       <head><meta name="csp-nonce" content={nonce}/></head>
-      <body className={`${geistSans.variable} ${geistMono.variable}`}>
+      <body className={`${inter.variable} ${newsreader.variable} ${geistMono.variable}`}>
         <NetworkStatus />
         <AuthProvider>
             {children}

@@ -1,0 +1,313 @@
+/* Standalone Notion-style /demo request flow. */
+
+.nt-demo-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  color: #0a0a0a;
+}
+
+.nt-demo-top {
+  padding: 20px 24px;
+}
+
+.nt-demo-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  text-decoration: none;
+  transition: opacity 0.14s ease;
+}
+
+.nt-demo-logo:hover {
+  opacity: 0.8;
+}
+
+.nt-demo-logo img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.nt-demo-main {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px 32px 56px;
+}
+
+.nt-demo-grid {
+  width: 100%;
+  max-width: 1020px;
+  display: grid;
+  grid-template-columns: minmax(0, 410px) minmax(0, 1fr);
+  align-items: center;
+  gap: 72px;
+}
+
+.nt-demo-form-col {
+  width: 100%;
+}
+
+.nt-demo-form-col h1 {
+  font-size: clamp(1.75rem, 2.5vw, 2.125rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  color: #0a0a0a;
+  margin: 0 0 22px;
+}
+
+.nt-demo-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.nt-demo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nt-demo-field label {
+  font-size: 12px;
+  font-weight: 500;
+  color: #37352f;
+}
+
+.nt-demo-field input,
+.nt-demo-field select,
+.nt-demo-field textarea {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 14px;
+  color: #0a0a0a;
+  background: #ffffff;
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.nt-demo-field textarea {
+  min-height: 86px;
+  resize: vertical;
+}
+
+.nt-demo-field input:focus,
+.nt-demo-field select:focus,
+.nt-demo-field textarea:focus {
+  border-color: #00876b;
+  box-shadow: 0 0 0 3px rgba(0, 135, 107, 0.14);
+}
+
+.nt-demo-submit {
+  margin-top: 20px;
+  width: 100%;
+  height: 42px;
+  border: 0;
+  border-radius: 7px;
+  background: #00876b;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.nt-demo-submit:hover:not(:disabled) {
+  background: #007058;
+}
+
+.nt-demo-submit:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.nt-demo-step-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.nt-demo-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #6b6b68;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.nt-demo-back:hover {
+  color: #0a0a0a;
+}
+
+.nt-demo-email-chip {
+  font-size: 12px;
+  font-weight: 500;
+  color: #37352f;
+  background: #f5f4f2;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 999px;
+  padding: 4px 10px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nt-demo-error {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.nt-demo-success {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.nt-demo-success-badge {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: #e8f6f1;
+  color: #00876b;
+  display: grid;
+  place-items: center;
+}
+
+.nt-demo-success p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: #4a4945;
+}
+
+.nt-demo-home-link {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 42px;
+  padding: 0 22px;
+  border-radius: 7px;
+  background: #00876b;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.14s ease;
+}
+
+.nt-demo-home-link:hover {
+  background: #007058;
+  color: #ffffff;
+}
+
+.nt-demo-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nt-demo-illustration {
+  width: 100%;
+  max-width: 410px;
+  height: auto;
+  display: block;
+}
+
+.nt-demo-strip {
+  background: #f5f4f2;
+  border-top: 1px solid rgba(0, 0, 0, 0.04);
+  padding: 18px 24px;
+}
+
+.nt-demo-strip-list {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px 36px;
+}
+
+.nt-demo-strip-list span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #5a5955;
+  letter-spacing: -0.01em;
+}
+
+.nt-demo-strip-list svg {
+  color: #37352f;
+  flex-shrink: 0;
+}
+
+.nt-demo-shell :focus-visible {
+  outline: 2px solid #00876b;
+  outline-offset: 2px;
+}
+
+@media (max-width: 900px) {
+  .nt-demo-grid {
+    grid-template-columns: 1fr;
+    max-width: 440px;
+    gap: 40px;
+  }
+
+  .nt-demo-illustration {
+    max-width: 280px;
+  }
+}
+
+@media (max-width: 640px) {
+  .nt-demo-top {
+    padding: 16px 16px 8px;
+  }
+
+  .nt-demo-main {
+    padding: 20px 16px 40px;
+  }
+
+  .nt-demo-field input,
+  .nt-demo-field select,
+  .nt-demo-field textarea {
+    font-size: 16px;
+  }
+
+  .nt-demo-strip {
+    padding: 16px;
+  }
+
+  .nt-demo-strip-list {
+    gap: 12px 22px;
+  }
+}

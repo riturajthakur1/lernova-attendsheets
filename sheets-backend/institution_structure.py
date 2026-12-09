@@ -104,7 +104,12 @@ class InstitutionStructure:
         self.db = enterprise.db
         self.units = self.db.academic_units
         self.units.create_index('id', unique=True)
-        self.units.create_index([('institution_id', 1), ('department_id', 1), ('kind', 1)])
+        # database_schema.ensure_query_indexes() may already own this key set
+        # under a query_* name; create_index rejects a second name for it.
+        unit_keys = [('institution_id', 1), ('department_id', 1), ('kind', 1)]
+        unit_index_keys = [list(info['key']) for info in self.units.index_information().values()]
+        if unit_keys not in unit_index_keys:
+            self.units.create_index(unit_keys)
         self.units.create_index([('institution_id', 1), ('parent_id', 1)])
         self.db.classes.create_index([('institution_id', 1), ('batch_id', 1)])
         self.db.classes.create_index([('institution_id', 1), ('academic_unit_id', 1)])
