@@ -1,0 +1,472 @@
+/* Notion-inspired two-panel grouped pricing layout. */
+
+.nt-pricing-page {
+  width: 100%;
+  background: #ffffff;
+  color: #0a0a0a;
+  font-family: var(--font-inter), 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.nt-pricing-page *,
+.nt-pricing-page *::before,
+.nt-pricing-page *::after {
+  box-sizing: border-box;
+}
+
+.nt-pricing-inner {
+  max-width: 1252px;
+  margin: 0 auto;
+  padding: 36px 28px 96px;
+}
+
+/* Top utility toolbar */
+.nt-pricing-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+
+.nt-pricing-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.nt-pricing-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #f5f4f2;
+  border-radius: 999px;
+  padding: 3px;
+}
+
+.nt-pricing-segment button {
+  border: 0;
+  background: transparent;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: #6b6b68;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.nt-pricing-segment button:hover:not([aria-pressed='true']) {
+  color: #0a0a0a;
+}
+
+.nt-pricing-segment button[aria-pressed='true'] {
+  background: #ffffff;
+  color: #0a0a0a;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.04);
+}
+
+.nt-pricing-toolbar-note {
+  font-size: 13px;
+  color: #6b6b68;
+}
+
+.nt-pricing-currency {
+  font-size: 13px;
+  font-weight: 500;
+  color: #787774;
+}
+
+/* Loading & Error States */
+.nt-pricing-status {
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 16px;
+  background: #fafaf9;
+  padding: 48px 24px;
+  text-align: center;
+  font-size: 14px;
+  color: #555450;
+}
+
+.nt-pricing-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  border: 1px solid #fecaca;
+  border-radius: 12px;
+  background: #fef2f2;
+  color: #b91c1c;
+  padding: 16px 20px;
+  font-size: 14px;
+  margin-bottom: 24px;
+}
+
+.nt-pricing-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(185, 28, 28, 0.25);
+  background: #ffffff;
+  color: #b91c1c;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nt-pricing-retry:hover {
+  background: #fff5f5;
+}
+
+/* Two-panel grouped layout */
+.nt-pricing-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: stretch;
+}
+
+.nt-pricing-groups.is-single {
+  grid-template-columns: minmax(0, 680px);
+  justify-content: center;
+}
+
+.nt-pricing-panel {
+  border-radius: 16px;
+  padding: 36px 32px 38px;
+  display: flex;
+  flex-direction: column;
+}
+
+.nt-pricing-panel.is-essentials {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+}
+
+.nt-pricing-panel.is-campus {
+  background: #f7f6f3;
+  border: 1px solid rgba(15, 23, 42, 0.05);
+}
+
+.nt-pricing-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 70px;
+}
+
+.nt-pricing-panel-head h2 {
+  margin: 0;
+  font-size: clamp(1.5rem, 2.2vw, 1.875rem);
+  font-weight: 700;
+  line-height: 1.16;
+  letter-spacing: -0.03em;
+  color: #0a0a0a;
+  max-width: 19ch;
+}
+
+.nt-pricing-doodle {
+  width: 124px;
+  height: auto;
+  flex-shrink: 0;
+  display: block;
+}
+
+/* Inner 2-column tier grid */
+.nt-pricing-tiers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+  margin-top: 32px;
+  flex: 1;
+}
+
+.nt-pricing-tier {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nt-pricing-tier-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nt-pricing-tier-head h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: #0a0a0a;
+}
+
+.nt-pricing-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #0a0a0a;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.nt-pricing-price {
+  margin-top: 8px;
+  min-height: 28px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nt-pricing-price-amount {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: #0a0a0a;
+}
+
+.nt-pricing-price-unit {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: #6b6b68;
+}
+
+.nt-pricing-price-custom {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #2f2f2b;
+}
+
+.nt-pricing-desc {
+  margin: 8px 0 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #4a4945;
+  min-height: 40px;
+}
+
+.nt-pricing-cta {
+  width: 100%;
+  height: 40px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.nt-pricing-cta.is-soft {
+  background: #f3f2ef;
+  color: #0a0a0a;
+  border: 1px solid rgba(15, 23, 42, 0.04);
+}
+
+.nt-pricing-cta.is-soft:hover {
+  background: #e8e7e2;
+  color: #0a0a0a;
+}
+
+.nt-pricing-cta.is-primary {
+  background: #00876b;
+  color: #ffffff;
+}
+
+.nt-pricing-cta.is-primary:hover {
+  background: #007058;
+  color: #ffffff;
+}
+
+.nt-pricing-cta.is-white {
+  background: #ffffff;
+  color: #0a0a0a;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.nt-pricing-cta.is-white:hover {
+  background: #efeeea;
+  color: #0a0a0a;
+}
+
+.nt-pricing-includes {
+  margin: 22px 0 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #0a0a0a;
+}
+
+.nt-pricing-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.nt-pricing-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #37352f;
+}
+
+.nt-pricing-list li svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: #0a0a0a;
+}
+
+.nt-pricing-list li svg.is-accent {
+  color: #00876b;
+}
+
+/* Honest billing disclosure */
+.nt-pricing-notice {
+  margin-top: 24px;
+  background: #f7f6f3;
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  border-radius: 12px;
+  padding: 16px 20px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #37352f;
+}
+
+.nt-pricing-notice strong {
+  color: #0a0a0a;
+  font-weight: 600;
+}
+
+/* Notion-style left-aligned editorial highlight */
+.nt-pricing-editorial {
+  margin: 64px 0 56px;
+  max-width: 720px;
+}
+
+.nt-pricing-editorial-label {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #0a0a0a;
+  margin: 0 0 12px;
+}
+
+.nt-pricing-editorial-quote {
+  margin: 0;
+  font-family: var(--font-newsreader), Georgia, serif;
+  font-size: clamp(1.6rem, 2.5vw, 2.2rem);
+  font-weight: 400;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: #0a0a0a;
+}
+
+/* Clean FAQ section */
+.nt-pricing-faq {
+  padding-top: 48px;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.nt-pricing-faq h2 {
+  margin: 0 0 24px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  color: #0a0a0a;
+}
+
+.nt-pricing-faq-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.nt-pricing-faq-item {
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 14px;
+  padding: 24px;
+  background: #ffffff;
+}
+
+.nt-pricing-faq-item h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  color: #0a0a0a;
+}
+
+.nt-pricing-faq-item p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: #555450;
+}
+
+@media (max-width: 1080px) {
+  .nt-pricing-groups,
+  .nt-pricing-groups.is-single {
+    grid-template-columns: 1fr;
+  }
+
+  .nt-pricing-faq-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .nt-pricing-inner {
+    padding: 24px 16px 64px;
+  }
+
+  .nt-pricing-panel {
+    padding: 24px 20px;
+  }
+
+  .nt-pricing-panel-head {
+    min-height: auto;
+  }
+
+  .nt-pricing-doodle {
+    width: 96px;
+  }
+
+  .nt-pricing-tiers,
+  .nt-pricing-faq-grid {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+
+  .nt-pricing-desc {
+    min-height: auto;
+  }
+
+  .nt-pricing-editorial {
+    margin: 44px 0 40px;
+  }
+}
