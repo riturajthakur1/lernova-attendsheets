@@ -28,6 +28,8 @@ import {
   LayoutDashboard,
   Loader2,
   Menu,
+  Moon,
+  PanelLeft,
   Plus,
   RefreshCw,
   QrCode,
@@ -35,7 +37,9 @@ import {
   Settings,
   ShieldCheck,
   Smartphone,
+  Sun,
   Ticket,
+  UserPlus,
   Users,
   Wallet,
   X,
@@ -61,6 +65,7 @@ import type {
 import ModalLayer from "../ModalLayer";
 import AttendanceDetail from "./AttendanceDetail";
 import WorkspaceOverview, { classAttendance } from "./WorkspaceOverview";
+import { AttendanceHubView, StudentsDirectoryView } from "./WorkspaceSectionViews";
 import StudentInstituteJoin from "./StudentInstituteJoin";
 import TeacherEmptyClasses from "./TeacherEmptyClasses";
 import PersonProfile from "./PersonProfile";
@@ -81,6 +86,7 @@ import { StudentQRScanner } from "../StudentQRScanner";
 import "./workspace.css";
 import "./reference-workspace.css";
 import "./workspace-layout.css";
+import "./workspace-sidebar.css";
 
 const text = (value: unknown, fallback = "—"): string =>
   value == null || value === ""
@@ -98,6 +104,13 @@ const initials = (value: unknown) =>
     .map((p) => p[0])
     .join("")
     .toUpperCase();
+const greetingName = (value: unknown) => {
+  const parts = text(value, "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2 && /^(prof\.?|dr\.?|mr\.?|ms\.?|mrs\.?)$/i.test(parts[0])) {
+    return `${parts[0]} ${parts[1]}`;
+  }
+  return parts[0] || "there";
+};
 const deviceLabel = (value: unknown) => {
   if (!value || typeof value !== 'object') return text(value, 'Device details unavailable');
   const device = value as Row;
@@ -230,6 +243,36 @@ const descriptions: Record<string, string> = {
   plans: "Review and update platform plan limits.",
   admins: "Manage platform administrator access.",
   audit: "A record of platform administrative actions.",
+};
+const sidebarGroupConfig: Record<
+  WorkspaceRole,
+  { primary: string[]; groupLabel: string; secondary: string[] }
+> = {
+  owner: {
+    primary: ["overview", "departments", "teachers", "students", "classes"],
+    groupLabel: "Operations",
+    secondary: ["attendance", "absences", "devices", "codes", "reports", "settings"],
+  },
+  hod: {
+    primary: ["overview", "departments", "teachers", "students", "classes"],
+    groupLabel: "Operations",
+    secondary: ["attendance", "absences", "devices", "codes", "reports", "settings"],
+  },
+  teacher: {
+    primary: ["overview", "classes", "students", "attendance"],
+    groupLabel: "Workspace",
+    secondary: ["absences", "devices", "codes", "reports", "settings"],
+  },
+  student: {
+    primary: ["overview", "classes", "attendance"],
+    groupLabel: "Account",
+    secondary: ["absences", "devices", "settings"],
+  },
+  super_admin: {
+    primary: ["overview", "institutions", "accounts"],
+    groupLabel: "Platform",
+    secondary: ["subscriptions", "plans", "codes", "admins", "audit", "settings"],
+  },
 };
 
 type Field = {
@@ -596,6 +639,11 @@ function WorkspaceView({
   const [notice, setNotice] = useState("");
   const [invitationCode, setInvitationCode] = useState("");
   const [mobile, setMobile] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarDark, setSidebarDark] = useState(false);
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
+  const [sidebarQuery, setSidebarQuery] = useState("");
+  const [inviteBannerDismissed, setInviteBannerDismissed] = useState(false);
   const [globalQuery, setGlobalQuery] = useState("");
   const [period, setPeriod] = useState<WorkspacePeriod>(() => readWorkspacePeriod(user?.id));
   const [personDepartment, setPersonDepartment] = useState("");
@@ -1155,6 +1203,19 @@ function WorkspaceView({
         },
       ];
   let headerAction: ReactNode = null;
+  if (section === "overview" && role === "teacher")
+    headerAction = (
+      <div className="ov-header-pills">
+        <Link href="/dashboard?intent=qr" className="ov-pill-btn">
+          <QrCode size={15} />
+          Start QR
+        </Link>
+        <Link href="/dashboard" className="ov-pill-btn is-primary">
+          <ClipboardList size={15} />
+          Mark attendance
+        </Link>
+      </div>
+    );
   if (section === "teachers" && isManager)
     headerAction = (
       <button className="ws-button primary" onClick={() => invite("teacher")}>
@@ -1164,11 +1225,30 @@ function WorkspaceView({
     );
   if (section === "students" && isManager)
     headerAction = (
-      <button className="ws-button primary" onClick={() => invite("student")}>
+      <button className="ov-pill-btn is-primary" onClick={() => invite("student")}>
         <Plus size={15} />
         Invite student
       </button>
     );
+  if (section === "attendance" && !isStudent)
+    headerAction =
+      role === "teacher" ? (
+        <div className="ov-header-pills">
+          <Link href="/dashboard?intent=qr" className="ov-pill-btn">
+            <QrCode size={15} />
+            Start QR
+          </Link>
+          <Link href="/dashboard" className="ov-pill-btn is-primary">
+            <ClipboardList size={15} />
+            Open classroom
+          </Link>
+        </div>
+      ) : isManager ? (
+        <Link href={href("reports")} className="ov-pill-btn">
+          <FileBarChart size={15} />
+          Reports
+        </Link>
+      ) : null;
   if (section === "departments" && isManager)
     headerAction = (
       <div className="ws-actions">
@@ -1191,16 +1271,21 @@ function WorkspaceView({
         Join a class
       </Link>
     ) : (
-      <div className="ws-actions">
+      <div className="ov-header-pills">
         {role === "teacher" && (
-          <Link href="/dashboard" className="ws-button">
+          <Link href="/dashboard" className="ov-pill-btn">
             Open classroom <ArrowRight size={14} />
           </Link>
         )}
-        {(isManager || !data.institution) && <button className="ws-button primary" onClick={() => role === 'teacher' ? router.push('/dashboard?intent=create') : editClass()}>
-          <Plus size={15} />
-          {isManager && data.structure ? "Assign class" : "Create class"}
-        </button>}
+        {(isManager || !data.institution) && (
+          <button
+            className="ov-pill-btn is-primary"
+            onClick={() => (role === "teacher" ? router.push("/dashboard?intent=create") : editClass())}
+          >
+            <Plus size={15} />
+            {isManager && data.structure ? "Assign class" : "Create class"}
+          </button>
+        )}
       </div>
     );
   if (section === "devices" && isStudent)
@@ -1394,20 +1479,26 @@ function WorkspaceView({
         </Card>
       </>
     );
-  else if (section === "teachers" || section === "students")
+  else if (section === "teachers")
     content = (
       <Card heading={`${menuNames[section]} directory`}>
         <Table
           rows={data[section].filter(row => (!personDepartment || row.department_id === personDepartment) && (!personStatus || (row.status || 'active') === personStatus))}
           columns={peopleColumns}
           action={<>{data.user.institution_id && <select aria-label="Filter by department" value={personDepartment} onChange={e=>setPersonDepartment(e.target.value)}><option value="">All {root.label.toLowerCase()}</option>{data.departments.map(dep=><option key={String(dep.id)} value={String(dep.id)}>{text(dep.name)}</option>)}</select>}<select aria-label="Filter by status" value={personStatus} onChange={e=>setPersonStatus(e.target.value)}><option value="">All status</option><option value="active">Active</option><option value="suspended">Suspended</option></select><button className="ws-small-link" onClick={()=>{setPersonDepartment('');setPersonStatus('');}}>Clear filters</button></>}
-          empty={
-            isManager
-              ? "Invite people or share the relevant join code to grow your institution."
-              : "Students will appear here when they join your classes."
-          }
+          empty="Invite people or share the relevant join code to grow your institution."
         />
       </Card>
+    );
+  else if (section === "students")
+    content = (
+      <StudentsDirectoryView
+        data={periodData}
+        periodLabel={dateRange.label}
+        students={data.students}
+        depName={depName}
+        onViewPerson={viewPerson}
+      />
     );
   else if (section === 'classes' && role === 'teacher' && !data.classes.length)
     content = data.institution ? <Card heading="Your assigned classes"><p>Your administrator will assign your course classes here.</p></Card> : <TeacherEmptyClasses />;
@@ -1423,31 +1514,16 @@ function WorkspaceView({
     );
   else if (section === "attendance")
     content = (
-      <>
-        <Notice>
-          {isManager
-            ? "Institution and department administrators can review saved attendance. Teachers record attendance in their classroom."
-            : "Open your classroom to view daily attendance, session details and QR attendance."}
-        </Notice>
-        {!isManager && (
-          <p style={{ marginBottom: 24 }}>
-            <Link
-              href={isStudent ? "/student/dashboard" : "/dashboard"}
-              className="ws-button primary"
-            >
-              <ClipboardList size={16} />
-              Open attendance classroom <ArrowRight size={15} />
-            </Link>
-          </p>
-        )}
-        <Card heading="Attendance by class">
-          <Table
-            rows={periodData.classes}
-            columns={classColumns}
-            empty="No classes are available. Create or join a class to begin."
-          />
-        </Card>
-      </>
+      <AttendanceHubView
+        data={periodData}
+        periodLabel={dateRange.label}
+        isManager={isManager}
+        isTeacher={role === "teacher"}
+        teacherName={teacherName}
+        depName={depName}
+        onViewClass={(row) => void viewClass(row)}
+        onEditClass={(isManager || !data.institution) ? editClass : undefined}
+      />
     );
   else if (section === "departments")
     content = data.departments.length ? (
@@ -2239,8 +2315,68 @@ function WorkspaceView({
     ...data.students.map(row=>({...row, search_kind:'person'})),
   ];
   const searchResults = globalQuery.trim() ? searchPool.filter(row=>[row.name,row.email].some(value=>String(value||'').toLowerCase().includes(globalQuery.toLowerCase()))).slice(0,8) : [];
+  const trimmedSidebarQuery = sidebarQuery.trim().toLowerCase();
+  const sidebarSearchHits = trimmedSidebarQuery
+    ? searchPool
+        .filter((row) =>
+          [row.name, row.email].some((value) =>
+            String(value || "").toLowerCase().includes(trimmedSidebarQuery),
+          ),
+        )
+        .slice(0, 4)
+    : [];
+  const pendingAbsenceCount = data.absences.filter((row) =>
+    ["pending", "submitted", "clarification_requested"].includes(String(row.status)),
+  ).length;
+  const pendingDeviceCount = data.devices.filter((row) => row.status === "pending").length;
+  const groupSpec = sidebarGroupConfig[role];
+  const matchesNavQuery = (page: string) =>
+    !trimmedSidebarQuery || menuNames[page].toLowerCase().includes(trimmedSidebarQuery);
+  const primaryPages = groupSpec.primary.filter(matchesNavQuery);
+  const secondaryPages = groupSpec.secondary.filter(matchesNavQuery);
+  const classroomMatches =
+    role === "teacher" &&
+    (!trimmedSidebarQuery || "mark attendance classroom".includes(trimmedSidebarQuery));
+  const workspaceDisplayName = text(
+    data.institution?.name,
+    isPlatform ? "Lernova Admin" : "Lernova",
+  );
+  const renderNavLink = (page: string) => {
+    const Icon = icons[page as keyof typeof icons];
+    const count =
+      page === "absences"
+        ? pendingAbsenceCount
+        : page === "devices"
+          ? pendingDeviceCount
+          : 0;
+    const locked = page === "settings" || page === "admins";
+    return (
+      <Link
+        key={page}
+        href={href(page)}
+        title={menuNames[page]}
+        onClick={() => {
+          setMobile(false);
+          setWorkspaceMenuOpen(false);
+          setNotice("");
+          setProfileFocus(null);
+        }}
+        aria-current={page === section ? "page" : undefined}
+      >
+        <Icon size={17} />
+        <span className="ws-sb-label">{menuNames[page]}</span>
+        {count > 0 && <span className="ws-sb-count">{count}</span>}
+        {locked && count === 0 && (
+          <LockKeyhole size={14} className="ws-sb-lock" aria-hidden="true" />
+        )}
+      </Link>
+    );
+  };
   return (
-    <div className="workspace" data-role={role}>
+    <div
+      className={`workspace ${sidebarCollapsed ? "is-sidebar-collapsed" : ""}`}
+      data-role={role}
+    >
       {mobile && (
         <button
           className="ws-scrim"
@@ -2248,67 +2384,186 @@ function WorkspaceView({
           onClick={() => setMobile(false)}
         />
       )}
-      <aside className={`ws-sidebar ${mobile ? "open" : ""}`}>
-        <button
-          className="ws-icon-button ws-sidebar-close"
-          aria-label="Close navigation"
-          onClick={() => setMobile(false)}
-        >
-          <X size={18} />
-        </button>
-        <Link href={href("overview")} className="ws-brand">
-          <Image src="/logo.png" width={33} height={33} alt="" />
-          <span>
-            Lernova<small>ATTENDSHEETS</small>
-          </span>
-        </Link>
-        {(isManager || isPlatform) && <div className="ws-workspace-name">
-          <small className="ref-switcher-label">
-            {isPlatform
-              ? "Platform workspace"
-              : isManager
-                ? "Institution workspace"
-                : "Your workspace"}
-          </small>
-          {text(
-            data.institution?.name,
-            isPlatform
-              ? "Platform administration"
-              : `${data.user.name}'s workspace`,
+      <aside className={`ws-sidebar ${mobile ? "open" : ""} ${sidebarDark ? "is-dark" : ""}`}>
+        <div className="ws-sb-head">
+          <button
+            type="button"
+            className="ws-sb-workspace-btn"
+            aria-expanded={workspaceMenuOpen}
+            aria-label="Workspace details"
+            title={workspaceDisplayName}
+            onClick={() => setWorkspaceMenuOpen((open) => !open)}
+          >
+            <span className="ws-sb-logo-tile">
+              <Image src="/logo.png" width={20} height={20} alt="" />
+            </span>
+            <span className="ws-sb-workspace-name">{workspaceDisplayName}</span>
+            <ChevronDown size={14} className="ws-sb-workspace-caret" aria-hidden="true" />
+          </button>
+
+          <div className="ws-sb-controls">
+            <button
+              type="button"
+              className="ws-sb-ctrl-btn ws-sb-theme-btn"
+              aria-label={sidebarDark ? "Switch to light sidebar" : "Switch to dark sidebar"}
+              title={sidebarDark ? "Light sidebar" : "Dark sidebar"}
+              onClick={() => setSidebarDark((dark) => !dark)}
+            >
+              {sidebarDark ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
+            <button
+              type="button"
+              className="ws-sb-ctrl-btn ws-sb-collapse-btn"
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              onClick={() => {
+                setWorkspaceMenuOpen(false);
+                setSidebarCollapsed((collapsed) => !collapsed);
+              }}
+            >
+              <PanelLeft size={14} />
+            </button>
+            <button
+              type="button"
+              className="ws-sidebar-close"
+              aria-label="Close navigation"
+              onClick={() => setMobile(false)}
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          {workspaceMenuOpen && !sidebarCollapsed && (
+            <div className="ws-sb-popover" role="region" aria-label="Active workspace">
+              <span className="ws-sb-popover-eyebrow">
+                {isPlatform
+                  ? "Platform administrator"
+                  : role === "hod"
+                    ? "Department workspace"
+                    : isManager
+                      ? "Institution workspace"
+                      : "Educator workspace"}
+              </span>
+              <strong>{workspaceDisplayName}</strong>
+              <small>{text(data.user.email)}</small>
+            </div>
           )}
-          <small className="ref-workspace-tier">{isPlatform ? 'Platform administrator' : role === 'hod' ? 'Branch workspace' : 'Institution'}</small><ChevronDown size={13}/>
-        </div>}
+        </div>
+
+        <div className="ws-sb-search-wrap">
+          <div className="ws-sb-search">
+            <Search size={15} className="ws-sb-search-icon" aria-hidden="true" />
+            <input
+              type="text"
+              aria-label="Search navigation and workspace"
+              placeholder="Search"
+              value={sidebarQuery}
+              onChange={(event) => setSidebarQuery(event.target.value)}
+            />
+            {sidebarQuery && (
+              <button
+                type="button"
+                className="ws-sb-search-clear"
+                aria-label="Clear sidebar search"
+                onClick={() => setSidebarQuery("")}
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+          {sidebarSearchHits.length > 0 && (
+            <div className="ws-sb-hits" role="region" aria-label="Workspace matches">
+              <div className="ws-sb-hits-title">Jump to</div>
+              {sidebarSearchHits.map((row) => (
+                <button
+                  key={`${row.search_kind}-${row.id}`}
+                  type="button"
+                  className="ws-sb-hit-btn"
+                  onClick={() => {
+                    setSidebarQuery("");
+                    setMobile(false);
+                    if (row.search_kind === "class") void viewClass(row);
+                    else viewPerson(row);
+                  }}
+                >
+                  <span>{text(row.name)}</span>
+                  <small>{row.search_kind}</small>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
         <nav aria-label="Workspace" className="ws-nav">
-          {menus[role].map((page) => {
-            const Icon = icons[page as keyof typeof icons];
-            return (
+          {primaryPages.map(renderNavLink)}
+
+          {secondaryPages.length > 0 && (
+            <>
+              <div className="ws-sb-group">{groupSpec.groupLabel}</div>
+              {secondaryPages.map(renderNavLink)}
+            </>
+          )}
+
+          {classroomMatches && (
+            <>
+              <div className="ws-sb-group">Classroom</div>
               <Link
-                key={page}
-                href={href(page)}
+                href="/dashboard"
+                title="Mark attendance"
+                onClick={() => setMobile(false)}
+              >
+                <BookOpen size={17} />
+                <span className="ws-sb-label">Mark attendance</span>
+              </Link>
+            </>
+          )}
+        </nav>
+
+        <div className="ws-sb-bottom">
+          {!isStudent && !inviteBannerDismissed && !trimmedSidebarQuery && (
+            <div className="ws-sb-invite">
+              <Link
+                href={href("codes")}
+                className="ws-sb-invite-link"
                 onClick={() => {
                   setMobile(false);
                   setNotice("");
                   setProfileFocus(null);
                 }}
-                aria-current={page === section ? "page" : undefined}
               >
-                <Icon size={17} />
-                {menuNames[page]}
+                <UserPlus size={16} />
+                <span className="ws-sb-label">Invite &amp; share codes</span>
               </Link>
-            );
-          })}
-          {role === "teacher" && (
-            <>
-              <div className="ws-nav-group">CLASSROOM</div>
-              <Link href="/dashboard">
-                <BookOpen size={17} />
-                Mark attendance
-              </Link>
-            </>
+              <button
+                type="button"
+                className="ws-sb-invite-close"
+                aria-label="Dismiss invite shortcut"
+                onClick={() => setInviteBannerDismissed(true)}
+              >
+                <X size={14} />
+              </button>
+            </div>
           )}
-        </nav>
-        <div className="ws-sidebar-footer">
-          <Link href={`${href('settings')}?tab=account`} className="ws-account-settings-link" onClick={() => { setMobile(false); setProfileFocus(null); setNotice(''); }}><span className="ws-avatar"><Settings size={18}/></span><span><strong>Account settings</strong><small>Profile, security & preferences</small></span></Link>
+
+          <div className="ws-sidebar-footer">
+            <Link
+              href={`${href("settings")}?tab=account`}
+              className="ws-account-settings-link"
+              title={`${text(data.user.name)} — Account settings`}
+              onClick={() => {
+                setMobile(false);
+                setWorkspaceMenuOpen(false);
+                setProfileFocus(null);
+                setNotice("");
+              }}
+            >
+              <span className="ws-avatar">{initials(data.user.name)}</span>
+              <span className="ws-account-meta">
+                <strong>{text(data.user.name)}</strong>
+                <small>Account settings</small>
+              </span>
+            </Link>
+          </div>
         </div>
       </aside>
       <div className="ws-shell">
@@ -2343,7 +2598,7 @@ function WorkspaceView({
             <div>
               <h1>
                 {section === "overview"
-                  ? isPlatform ? 'Platform Overview' : `${isManager ? 'Good morning' : 'Welcome back'}, ${data.user.name.split(" ")[0]}`
+                  ? isPlatform ? 'Platform Overview' : `${isManager ? 'Good morning' : 'Welcome back'}, ${greetingName(data.user.name)}`
                   : menuNames[section] || "Page not found"}
               </h1>
               <p>{section === 'overview' && isManager ? `Here’s what’s happening at ${text(data.institution?.name,'your institution')} · ${dateRange.label}.` : descriptions[section]}</p>

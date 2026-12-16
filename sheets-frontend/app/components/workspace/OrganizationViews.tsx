@@ -1,10 +1,41 @@
 "use client";
 import { useState } from "react";
-import { BookOpen, Building2, ChevronDown, ChevronRight, Copy, Folder, MoreHorizontal, Pencil, Plus, Search, Share2, Trash2, Users } from "lucide-react";
+import {
+  BookOpen,
+  Building2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Folder,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Search,
+  Share2,
+  Trash2,
+  Users,
+} from "lucide-react";
 import type { AcademicUnit, WorkspaceData, WorkspaceRecord as Row } from "@/types/workspace";
 import { classAttendance, rowList } from "./WorkspaceOverview";
-import { batchesFor, classForTeachingUnit, classStructureLabel, rootLevel, semestersFor, structureFor, teachingUnitsFor, unitPath } from "@/lib/institution-structure";
-const initials=(name:unknown)=>String(name||'L').split(' ').slice(0,2).map(v=>v[0]).join('');
+import {
+  batchesFor,
+  classForTeachingUnit,
+  classStructureLabel,
+  rootLevel,
+  semestersFor,
+  structureFor,
+  teachingUnitsFor,
+  unitPath,
+} from "@/lib/institution-structure";
+import "./workspace-views.css";
+
+const initials = (name: unknown) =>
+  String(name || "L")
+    .split(" ")
+    .slice(0, 2)
+    .map((v) => v[0])
+    .join("")
+    .toUpperCase();
 
 export function DepartmentsView({data,edit,remove}:{data:WorkspaceData;edit:(row?:Row)=>void;remove:(row:Row)=>void}){
  const [selected,setSelected]=useState('');const[sort,setSort]=useState('asc');const[collapsed,setCollapsed]=useState<string[]>([]);
@@ -14,48 +45,393 @@ export function DepartmentsView({data,edit,remove}:{data:WorkspaceData;edit:(row
  return <div className="ref-organization-layout"><aside className="ws-card ref-department-tree"><div className="ref-card-title"><h2>Department structure</h2></div><button className={`ref-tree-row ${!selected?'selected':''}`} onClick={()=>setSelected('')}><Building2 size={15}/>All departments</button>{tree(roots)}{!all.length&&<p>Create a department to start organising your institution.</p>}</aside><section className="ws-card ref-department-panel"><div className="ref-card-title"><h2>Active departments ({shown.length})</h2><select aria-label="Sort departments" value={sort} onChange={e=>setSort(e.target.value)}><option value="asc">Name (A–Z)</option><option value="desc">Name (Z–A)</option></select></div>{shown.length?<div className="ref-department-cards">{shown.map((dep,index)=>{const admin=data.admins.find(a=>a.id===dep.admin_user_id);const members=data.teachers.filter(p=>p.department_id===dep.id).length+data.students.filter(p=>p.department_id===dep.id).length;return <article className="ref-department-card" key={String(dep.id)}><div className="ref-department-card-title"><span className={`ref-metric-icon ${['mint','violet','blue','amber'][index%4]}`}><Building2 size={24}/></span><div><h3>{String(dep.name)}</h3><small>{String(dep.code||'Department')}</small></div><details><summary aria-label={`Actions for ${dep.name}`}><MoreHorizontal size={18}/></summary><div><button onClick={()=>edit(dep)}><Pencil size={13}/>Edit department</button><button onClick={()=>remove(dep)}><Trash2 size={13}/>Delete empty department</button></div></details></div><div className="ref-department-admin"><small>HOD</small>{admin?<div className="ws-person"><span className="ws-avatar">{initials(admin.name)}</span><div><strong>{String(admin.name)}</strong><small>{String(admin.email)}</small></div></div>:<p>No department admin assigned</p>}</div><div className="ref-department-counts">{[[all.filter(row=>row.parent_id===dep.id).length,'Subdepartments'],[data.classes.filter(c=>c.department_id===dep.id).length,'Classes'],[members,'Members']].map(([value,label])=><div key={label}><strong>{value}</strong><span>{label}</span></div>)}</div></article>})}</div>:<div className="ref-chart-empty"><Building2 size={35}/><strong>Create your first department</strong><p>Group your teachers and students, then invite an administrator.</p><button className="ws-button primary" onClick={()=>edit()}><Plus size={15}/>Create department</button></div>}</section></div>;
 }
 
-export function ClassesView({ data, open, edit, remove, onAssignTeacher }: {
- data: WorkspaceData; open: (row: Row) => void; edit: (row?: Row) => void; remove?: (row: Row) => void; onAssignTeacher?: (unit: AcademicUnit) => void;
+export function ClassesView({
+  data,
+  open,
+  edit,
+  remove,
+  onAssignTeacher,
+}: {
+  data: WorkspaceData;
+  open: (row: Row) => void;
+  edit: (row?: Row) => void;
+  remove?: (row: Row) => void;
+  onAssignTeacher?: (unit: AcademicUnit) => void;
 }) {
- const [department, setDepartment] = useState(''); const [batch, setBatch] = useState(''); const [semester, setSemester] = useState(''); const [teacher, setTeacher] = useState(''); const [query, setQuery] = useState(''); const [sort, setSort] = useState('asc');
- const structure = structureFor(data); const root = rootLevel(data); const batches = batchesFor(data, department); const semesters = semestersFor(data, batch === 'unassigned' ? '' : batch, department);
- const manager = ['owner', 'hod'].includes(data.user.role);
- const unassigned = manager ? teachingUnitsFor(data).filter(unit => !unit.has_class && !classForTeachingUnit(data, unit)).map(unit => {
-   const path = unitPath(unit.id, structure?.units || [], data.departments);
-   return { unit, row: { id: `unassigned:${unit.id}`, name: unit.name, academic_unit_id: unit.id, department_id: unit.department_id,
-     batch_id: path.find(node => node.kind === 'batch')?.id, semester_id: path.find(node => node.kind === 'semester')?.id,
-     academic_path_label: path.map(node => String(node.name)).join(' → ') } as Row };
- }) : [];
- const entries = [...data.classes.map(row => ({ row, unit: undefined as AcademicUnit | undefined })), ...unassigned];
- const shown = entries.filter(({row, unit}) => (!department || row.department_id === department)
-   && (!batch || (batch === 'unassigned' ? !row.batch_id : row.batch_id === batch))
-   && (!semester || (semester === 'no-semester' ? !row.semester_id : row.semester_id === semester))
-   && (!teacher || (teacher === 'unassigned' ? !!unit : row.teacher_id === teacher))
-   && [row.name, row.subject, row.academic_path_label, row.batch_name, row.semester_name].some(value => String(value || '').toLowerCase().includes(query.toLowerCase())))
-   .toSorted((a, b) => String(a.row.name).localeCompare(String(b.row.name)) * (sort === 'asc' ? 1 : -1));
- const threshold = typeof data.settings.attendance_threshold === 'number' ? data.settings.attendance_threshold : 75;
- return <>
-  <div className="ws-card ref-class-filters">
-   <label><span>Search classes</span><div className="ws-search"><Search size={15}/><input aria-label="Search classes" placeholder={data.institution ? "Course, subject or batch…" : "Class or subject…"} value={query} onChange={event => setQuery(event.target.value)}/></div></label>
-   {manager && <label><span>{root.singular}</span><select value={department} onChange={event => { setDepartment(event.target.value); setBatch(''); setSemester(''); }}><option value="">All {root.label.toLowerCase()}</option>{data.departments.map(row => <option key={String(row.id)} value={String(row.id)}>{String(row.name)}</option>)}</select></label>}
-   {structure && <label><span>Batch</span><select value={batch} onChange={event => { setBatch(event.target.value); setSemester(''); }}><option value="">All batches</option><option value="unassigned">Batch not assigned</option>{batches.map(row => <option key={row.id} value={row.id}>{unitPath(row.id, structure.units, data.departments).map(unit => String(unit.name)).join(' → ')}</option>)}</select></label>}
-   {structure?.levels.some(level => level.kind === 'semester') && <label><span>Semester</span><select value={semester} onChange={event => setSemester(event.target.value)} disabled={batch === 'unassigned'}><option value="">All semesters</option><option value="no-semester">Outside semesters</option>{semesters.map(row => <option key={row.id} value={row.id}>{unitPath(row.id, structure.units, data.departments).map(unit => String(unit.name)).join(' → ')}</option>)}</select></label>}
-   {manager && <label><span>Teacher</span><select value={teacher} onChange={event => setTeacher(event.target.value)}><option value="">All teachers</option><option value="unassigned">Teacher not assigned</option>{data.teachers.map(row => <option key={String(row.id)} value={String(row.id)}>{String(row.name)}</option>)}</select></label>}
-   <button className="ws-small-link" onClick={() => { setDepartment(''); setBatch(''); setSemester(''); setTeacher(''); setQuery(''); }}>Clear filters</button>
-  </div>
-  <section className="ws-card ref-classes-panel"><div className="ref-card-title"><div><h2>Classes ({shown.length})</h2>{manager && structure && <p>Courses, subjects and modules are your classes. Assign a teacher to start attendance.</p>}</div><select aria-label="Sort classes" value={sort} onChange={event => setSort(event.target.value)}><option value="asc">Name (A–Z)</option><option value="desc">Name (Z–A)</option></select></div>
-   {shown.length ? <div className="ref-class-cards">{shown.map(({row: cls, unit}) => {
-    const assigned = data.teachers.find(row => row.id === cls.teacher_id); const marks = classAttendance([cls]);
-    return <article className={`ref-class-card ${unit ? 'ref-class-unassigned' : ''}`} key={String(cls.id)}>
-     <div className="ref-class-card-title"><div><h3>{String(cls.name)}</h3><small>{unit ? 'Course class · teacher not assigned' : String(cls.code || cls.subject || '')}</small></div>{!unit && (manager || !data.institution) && <button className="ws-icon-button" aria-label={`Edit ${cls.name}`} onClick={() => edit(cls)}><Pencil size={17}/></button>}{!unit && data.user.role === 'teacher' && !data.user.institution_id && remove && <button className="ws-icon-button danger" aria-label={`Delete ${cls.name}`} onClick={() => remove(cls)}><Trash2 size={17}/></button>}</div>
-     {structure && <p className="ref-class-subject" title={classStructureLabel(cls)}>{classStructureLabel(cls)}</p>}
-     {cls.subject ? <p className="ref-class-subject">{String(cls.subject)}</p> : null}
-     {unit ? <div className="ref-class-owner"><span className="ws-avatar"><Users size={17}/></span><div><strong>Teacher not assigned</strong><small>Ready to assign · no attendance yet</small></div></div> : <div className="ref-class-owner"><span className="ws-avatar">{initials(assigned?.name || cls.teacher_name)}</span><div><strong>{String(assigned?.name || cls.teacher_name || 'Assigned teacher')}</strong><small>{rowList(cls.students).length} students</small></div><div className={marks.rate != null && marks.rate < threshold ? 'ref-rate-risk' : 'ref-rate'}><strong>{marks.rate == null ? '—' : `${marks.rate.toFixed(1)}%`}</strong><small>Attendance</small></div></div>}
-     <footer>{unit ? <><span className="ref-method">Unassigned</span><button disabled={!onAssignTeacher} onClick={() => onAssignTeacher?.(unit)}>Assign teacher <ChevronRight size={13}/></button></> : <><span className={`ref-method ${cls.enrollment_mode === 'import_data' ? 'import' : cls.enrollment_mode === 'enrollment_via_id' ? 'qr' : ''}`}>{cls.enrollment_mode === 'import_data' ? 'Import' : cls.enrollment_mode === 'enrollment_via_id' ? 'Class Code' : 'Manual'}</span><button onClick={() => open(cls)}>View attendance <ChevronRight size={13}/></button></>}</footer>
-    </article>;
-   })}</div> : <div className="ref-chart-empty"><BookOpen size={35}/><strong>{entries.length ? 'No matching classes' : 'Your classes will appear here'}</strong><p>{entries.length ? 'Try another branch, batch, semester, teacher or course name.' : structure ? 'Add courses, subjects or modules in your structure, then assign teachers.' : 'Create a class to start tracking attendance.'}</p>{!entries.length && (manager || !data.institution) && <button className="ws-button primary" onClick={() => edit()}><Plus size={15}/>{structure ? 'Assign class' : 'Create class'}</button>}</div>}
-  </section>
- </>;
+  const [department, setDepartment] = useState("");
+  const [batch, setBatch] = useState("");
+  const [semester, setSemester] = useState("");
+  const [teacher, setTeacher] = useState("");
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<"asc" | "desc" | "rate-desc" | "rate-asc">("asc");
+
+  const structure = structureFor(data);
+  const root = rootLevel(data);
+  const batches = batchesFor(data, department);
+  const semesters = semestersFor(data, batch === "unassigned" ? "" : batch, department);
+  const manager = ["owner", "hod"].includes(data.user.role);
+
+  const unassigned = manager
+    ? teachingUnitsFor(data)
+        .filter((unit) => !unit.has_class && !classForTeachingUnit(data, unit))
+        .map((unit) => {
+          const path = unitPath(unit.id, structure?.units || [], data.departments);
+          return {
+            unit,
+            row: {
+              id: `unassigned:${unit.id}`,
+              name: unit.name,
+              academic_unit_id: unit.id,
+              department_id: unit.department_id,
+              batch_id: path.find((node) => node.kind === "batch")?.id,
+              semester_id: path.find((node) => node.kind === "semester")?.id,
+              academic_path_label: path.map((node) => String(node.name)).join(" → "),
+            } as Row,
+          };
+        })
+    : [];
+
+  const entries = [
+    ...data.classes.map((row) => ({
+      row,
+      unit: undefined as AcademicUnit | undefined,
+      rate: classAttendance([row]).rate,
+    })),
+    ...unassigned.map((entry) => ({ ...entry, rate: null as number | null })),
+  ];
+
+  const threshold =
+    typeof data.settings.attendance_threshold === "number" ? data.settings.attendance_threshold : 75;
+  const hasSemesters = Boolean(structure?.levels.some((level) => level.kind === "semester"));
+  const hasActiveFilters = Boolean(
+    query || department || batch || semester || teacher || sort !== "asc",
+  );
+
+  const shown = entries
+    .filter(
+      ({ row, unit }) =>
+        (!department || row.department_id === department) &&
+        (!batch || (batch === "unassigned" ? !row.batch_id : row.batch_id === batch)) &&
+        (!semester ||
+          (semester === "no-semester" ? !row.semester_id : row.semester_id === semester)) &&
+        (!teacher || (teacher === "unassigned" ? !!unit : row.teacher_id === teacher)) &&
+        [row.name, row.subject, row.code, row.academic_path_label, row.batch_name, row.semester_name].some(
+          (value) => String(value || "").toLowerCase().includes(query.toLowerCase()),
+        ),
+    )
+    .toSorted((a, b) => {
+      if (sort === "rate-desc") {
+        if (a.rate == null && b.rate == null) return 0;
+        if (a.rate == null) return 1;
+        if (b.rate == null) return -1;
+        return b.rate - a.rate;
+      }
+      if (sort === "rate-asc") {
+        if (a.rate == null && b.rate == null) return 0;
+        if (a.rate == null) return 1;
+        if (b.rate == null) return -1;
+        return a.rate - b.rate;
+      }
+      return (
+        String(a.row.name).localeCompare(String(b.row.name)) * (sort === "asc" ? 1 : -1)
+      );
+    });
+
+  return (
+    <div className="ws-v2-stack">
+      <div className="ws-v2-toolbar-card">
+        <div className="ws-v2-search">
+          <Search size={15} aria-hidden="true" />
+          <input
+            aria-label="Search classes"
+            placeholder={data.institution ? "Search class, subject, or batch…" : "Search class or subject…"}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
+
+        {manager && (
+          <select
+            className="ws-v2-select"
+            aria-label={`Filter by ${root.singular.toLowerCase()}`}
+            value={department}
+            onChange={(event) => {
+              setDepartment(event.target.value);
+              setBatch("");
+              setSemester("");
+            }}
+          >
+            <option value="">All {root.label.toLowerCase()}</option>
+            {data.departments.map((row) => (
+              <option key={String(row.id)} value={String(row.id)}>
+                {String(row.name)}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {structure && (
+          <select
+            className="ws-v2-select"
+            aria-label="Filter by batch"
+            value={batch}
+            onChange={(event) => {
+              setBatch(event.target.value);
+              setSemester("");
+            }}
+          >
+            <option value="">All batches</option>
+            <option value="unassigned">Batch not assigned</option>
+            {batches.map((row) => (
+              <option key={row.id} value={row.id}>
+                {unitPath(row.id, structure.units, data.departments)
+                  .map((u) => String(u.name))
+                  .join(" → ")}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {hasSemesters && (
+          <select
+            className="ws-v2-select"
+            aria-label="Filter by semester"
+            value={semester}
+            onChange={(event) => setSemester(event.target.value)}
+            disabled={batch === "unassigned"}
+          >
+            <option value="">All semesters</option>
+            <option value="no-semester">Outside semesters</option>
+            {semesters.map((row) => (
+              <option key={row.id} value={row.id}>
+                {unitPath(row.id, structure!.units, data.departments)
+                  .map((u) => String(u.name))
+                  .join(" → ")}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {manager && (
+          <select
+            className="ws-v2-select"
+            aria-label="Filter by teacher"
+            value={teacher}
+            onChange={(event) => setTeacher(event.target.value)}
+          >
+            <option value="">All teachers</option>
+            <option value="unassigned">Teacher not assigned</option>
+            {data.teachers.map((row) => (
+              <option key={String(row.id)} value={String(row.id)}>
+                {String(row.name)}
+              </option>
+            ))}
+          </select>
+        )}
+
+        <select
+          className="ws-v2-select"
+          aria-label="Sort classes"
+          value={sort}
+          onChange={(event) =>
+            setSort(event.target.value as "asc" | "desc" | "rate-desc" | "rate-asc")
+          }
+        >
+          <option value="asc">Name (A–Z)</option>
+          <option value="desc">Name (Z–A)</option>
+          <option value="rate-desc">Highest attendance</option>
+          <option value="rate-asc">Lowest attendance</option>
+        </select>
+
+        {hasActiveFilters && (
+          <button
+            type="button"
+            className="ws-v2-clear"
+            onClick={() => {
+              setDepartment("");
+              setBatch("");
+              setSemester("");
+              setTeacher("");
+              setQuery("");
+              setSort("asc");
+            }}
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
+      <div className="cl-list-head">
+        <span className="cl-list-count">
+          Showing {shown.length} {shown.length === 1 ? "class" : "classes"}
+        </span>
+        {manager && structure && (
+          <p className="cl-list-note">
+            Courses and modules appear here. Assign a teacher to begin marking attendance.
+          </p>
+        )}
+      </div>
+
+      {shown.length ? (
+        <div className="cl-grid">
+          {shown.map(({ row: cls, unit, rate }) => {
+            const assigned = data.teachers.find((row) => row.id === cls.teacher_id);
+            const pathLabel = structure ? classStructureLabel(cls) : "";
+            const isAtRisk = rate != null && rate < threshold;
+            const ratePillClass =
+              rate == null ? "ov-rate-pill" : isAtRisk ? "ov-rate-pill is-warn" : "ov-rate-pill is-good";
+            const modeLabel =
+              cls.enrollment_mode === "import_data"
+                ? "Import"
+                : cls.enrollment_mode === "enrollment_via_id"
+                  ? "Class Code"
+                  : "Manual";
+            const modeClass =
+              cls.enrollment_mode === "import_data"
+                ? "cl-mode-pill is-import"
+                : cls.enrollment_mode === "enrollment_via_id"
+                  ? "cl-mode-pill is-qr"
+                  : "cl-mode-pill";
+            const studentCount = rowList(cls.students).length;
+
+            return (
+              <article
+                className={`cl-card ${unit ? "is-unassigned" : ""}`}
+                key={String(cls.id)}
+              >
+                <div className="cl-card-top">
+                  <div className="cl-card-title">
+                    <h3>{String(cls.name)}</h3>
+                    <small>
+                      {unit
+                        ? "Teacher not assigned yet"
+                        : String(cls.subject || cls.code || "Active class")}
+                    </small>
+                  </div>
+                  <div className="cl-card-top-right">
+                    {!unit && (
+                      <span className={ratePillClass}>
+                        {rate == null ? "—" : `${rate.toFixed(1)}%`}
+                      </span>
+                    )}
+                    {!unit && (manager || !data.institution) && (
+                      <button
+                        type="button"
+                        className="ws-v2-icon-btn"
+                        aria-label={`Edit ${cls.name}`}
+                        onClick={() => edit(cls)}
+                      >
+                        <Pencil size={15} />
+                      </button>
+                    )}
+                    {!unit && data.user.role === "teacher" && !data.user.institution_id && remove && (
+                      <button
+                        type="button"
+                        className="ws-v2-icon-btn is-danger"
+                        aria-label={`Delete ${cls.name}`}
+                        onClick={() => remove(cls)}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {pathLabel && (
+                  <p className="cl-card-path" title={pathLabel}>
+                    {pathLabel}
+                  </p>
+                )}
+
+                {unit ? (
+                  <div className="cl-card-meta">
+                    <span className="ws-v2-avatar">
+                      <Users size={15} />
+                    </span>
+                    <div className="cl-card-meta-copy">
+                      <strong>Unassigned course</strong>
+                      <small>Assign a teacher to start tracking</small>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="cl-card-meta">
+                    <span className="ws-v2-avatar">
+                      {initials(assigned?.name || cls.teacher_name)}
+                    </span>
+                    <div className="cl-card-meta-copy">
+                      <strong>{String(assigned?.name || cls.teacher_name || "Assigned teacher")}</strong>
+                      <small>
+                        {studentCount} {studentCount === 1 ? "student" : "students"}
+                      </small>
+                    </div>
+                  </div>
+                )}
+
+                {!unit && (
+                  <div className="cl-card-bar" aria-hidden="true">
+                    <i
+                      className={isAtRisk ? "is-warn" : ""}
+                      style={{ width: `${rate == null ? 0 : Math.min(100, Math.max(0, rate))}%` }}
+                    />
+                  </div>
+                )}
+
+                <footer className="cl-card-foot">
+                  {unit ? (
+                    <>
+                      <span className="cl-mode-pill">Unassigned</span>
+                      <button
+                        type="button"
+                        className="cl-open-btn"
+                        disabled={!onAssignTeacher}
+                        onClick={() => onAssignTeacher?.(unit)}
+                      >
+                        Assign teacher <ChevronRight size={14} />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="cl-card-badges">
+                        <span className={modeClass}>{modeLabel}</span>
+                        {cls.code ? <code className="ws-v2-mono">{String(cls.code)}</code> : null}
+                      </span>
+                      <button type="button" className="cl-open-btn" onClick={() => open(cls)}>
+                        View attendance <ChevronRight size={14} />
+                      </button>
+                    </>
+                  )}
+                </footer>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <section className="ws-v2-card" style={{ padding: 22 }}>
+          <div className="ov-empty-box">
+            <BookOpen size={26} color="#8a8a86" />
+            <strong>{entries.length ? "No matching classes" : "Your classes will appear here"}</strong>
+            <p>
+              {entries.length
+                ? "Try clearing your search or choosing another filter."
+                : structure
+                  ? "Add courses, subjects or modules in your structure, then assign teachers."
+                  : "Create a class to start tracking attendance."}
+            </p>
+            {!entries.length && (manager || !data.institution) && (
+              <button
+                type="button"
+                className="ov-pill-btn is-primary"
+                onClick={() => edit()}
+              >
+                <Plus size={15} />
+                {structure ? "Assign class" : "Create class"}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+    </div>
+  );
 }
 
 export function CodesView({data,copy,share}:{data:WorkspaceData;copy:(row:Row)=>void;share:(row:Row)=>void}){

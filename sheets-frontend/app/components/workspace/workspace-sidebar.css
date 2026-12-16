@@ -1,0 +1,857 @@
+/* Clean light Notion/Linear-style floating workspace sidebar. */
+
+.workspace {
+  background: #f3f4f6;
+  color: #191918;
+  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-optical-sizing: auto;
+  font-feature-settings: "lnum" 1;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Match Notion Inter optical sizing & letter spacing from the landing page */
+.workspace .ws-heading h1,
+.workspace .student-heading h1 {
+  font-weight: 600;
+  letter-spacing: -0.028em;
+  font-variation-settings: "opsz" 32;
+  font-feature-settings: "lnum" 1, "ss01" 1;
+  color: #0a0a0a;
+}
+
+.workspace .ref-metric strong,
+.workspace .student-metric strong,
+.workspace .ws-stat-value {
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  font-variation-settings: "opsz" 28;
+  font-feature-settings: "lnum" 1, "tnum" 1;
+  color: #0a0a0a;
+}
+
+.workspace .ws-card-head h2,
+.workspace .ref-card-title h2,
+.workspace .student-panel-head h2,
+.workspace h2,
+.workspace h3 {
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  font-variation-settings: "opsz" 20;
+}
+
+.workspace .ws-topbar,
+.workspace .ws-button,
+.workspace .student-button {
+  font-family: inherit;
+  font-feature-settings: "lnum" 1;
+}
+
+/* Floating desktop sidebar container */
+.workspace .ws-sidebar {
+  position: fixed;
+  top: 10px;
+  bottom: 10px;
+  left: 10px;
+  width: 256px;
+  padding: 14px 12px 12px;
+  border-radius: 16px;
+  background: #fbfbfa;
+  color: #191918;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 10px 28px -12px rgba(15, 23, 42, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  z-index: 40;
+  transition: width 0.18s ease, background-color 0.18s ease, color 0.18s ease, transform 0.2s ease;
+}
+
+.workspace .ws-shell {
+  margin-left: 276px;
+  width: calc(100% - 276px);
+  transition: margin-left 0.18s ease, width 0.18s ease;
+}
+
+/* Dark sidebar mode (toggled via top-right Moon/Sun control) */
+.workspace .ws-sidebar.is-dark {
+  background: #171718;
+  color: #f4f4f5;
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.25),
+    0 12px 32px -12px rgba(0, 0, 0, 0.45);
+}
+
+/* Top bar inside sidebar: Workspace switcher + [Moon | Rail] control pill */
+.ws-sb-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 12px;
+}
+
+.ws-sb-workspace-btn {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 6px 4px 4px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  transition: background-color 0.14s ease;
+}
+
+.ws-sb-workspace-btn:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.ws-sidebar.is-dark .ws-sb-workspace-btn:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.ws-sb-logo-tile {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: #d3f4e3;
+  border: 1px solid rgba(0, 135, 107, 0.16);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ws-sb-logo-tile img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  display: block;
+}
+
+.ws-sb-workspace-name {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  color: #171717;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-sidebar.is-dark .ws-sb-workspace-name {
+  color: #f4f4f5;
+}
+
+.ws-sb-workspace-caret {
+  color: #787774;
+  flex-shrink: 0;
+}
+
+.ws-sb-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  flex-shrink: 0;
+}
+
+.ws-sidebar.is-dark .ws-sb-controls {
+  background: #242426;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.ws-sb-ctrl-btn {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #1f2328;
+  display: grid;
+  place-items: center;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ws-sb-ctrl-btn:hover {
+  background: rgba(15, 23, 42, 0.06);
+}
+
+.ws-sidebar.is-dark .ws-sb-ctrl-btn {
+  color: #e4e4e7;
+}
+
+.ws-sidebar.is-dark .ws-sb-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* Workspace details popover */
+.ws-sb-popover {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 2px;
+  right: 2px;
+  z-index: 60;
+  padding: 12px 13px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.16);
+  color: #191918;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ws-sidebar.is-dark .ws-sb-popover {
+  background: #222225;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f4f4f5;
+}
+
+.ws-sb-popover-eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  color: #00876b;
+}
+
+.ws-sb-popover strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.ws-sb-popover small {
+  font-size: 12px;
+  color: #6b6b68;
+  overflow-wrap: anywhere;
+}
+
+.ws-sidebar.is-dark .ws-sb-popover small {
+  color: #a1a1aa;
+}
+
+/* Rounded Search input */
+.ws-sb-search-wrap {
+  position: relative;
+  margin-bottom: 10px;
+}
+
+.ws-sb-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ws-sb-search-icon {
+  position: absolute;
+  left: 11px;
+  color: #191918;
+  pointer-events: none;
+}
+
+.ws-sidebar.is-dark .ws-sb-search-icon {
+  color: #d4d4d8;
+}
+
+.workspace .ws-sb-search input {
+  width: 100%;
+  height: 38px;
+  padding: 0 30px 0 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #eaeae8;
+  font-size: 13.5px;
+  font-weight: 400;
+  color: #191918;
+  outline: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.workspace .ws-sb-search input::placeholder {
+  color: #4b4b48;
+  opacity: 1;
+}
+
+.workspace .ws-sb-search input:focus {
+  background: #ffffff;
+  border-color: #00876b;
+  box-shadow: 0 0 0 3px rgba(0, 135, 107, 0.14);
+}
+
+.ws-sidebar.is-dark .ws-sb-search input {
+  background: #252528;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #f4f4f5;
+}
+
+.ws-sidebar.is-dark .ws-sb-search input::placeholder {
+  color: #a1a1aa;
+}
+
+.ws-sidebar.is-dark .ws-sb-search input:focus {
+  background: #1f1f22;
+  border-color: #00876b;
+}
+
+.ws-sb-search-clear {
+  position: absolute;
+  right: 7px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #6b6b68;
+  display: grid;
+  place-items: center;
+}
+
+.ws-sb-search-clear:hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: #0a0a0a;
+}
+
+/* Search quick matches inside sidebar */
+.ws-sb-hits {
+  margin-top: 6px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow: 0 8px 20px -8px rgba(15, 23, 42, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ws-sidebar.is-dark .ws-sb-hits {
+  background: #222225;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.ws-sb-hits-title {
+  padding: 3px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8a8a86;
+}
+
+.ws-sb-hit-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  color: inherit;
+}
+
+.ws-sb-hit-btn:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.ws-sidebar.is-dark .ws-sb-hit-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ws-sb-hit-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-sb-hit-btn small {
+  font-size: 11px;
+  color: #787774;
+  text-transform: capitalize;
+  flex-shrink: 0;
+}
+
+/* Main navigation area */
+.workspace .ws-sidebar .ws-nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 0 12px;
+  scrollbar-width: thin;
+}
+
+.workspace .ws-sidebar .ws-nav .ws-sb-group {
+  margin: 14px 10px 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: #8a8a86;
+}
+
+.ws-sidebar.is-dark .ws-nav .ws-sb-group {
+  color: #9ca3af;
+}
+
+.workspace .ws-sidebar .ws-nav a {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 36px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: #191918;
+  background: transparent;
+  box-shadow: none;
+  transition: background-color 0.13s ease, color 0.13s ease;
+}
+
+.ws-sidebar.is-dark .ws-nav a {
+  color: #e4e4e7;
+}
+
+.workspace .ws-sidebar .ws-nav a svg {
+  flex-shrink: 0;
+  color: #27272a;
+}
+
+.ws-sidebar.is-dark .ws-nav a svg {
+  color: #d4d4d8;
+}
+
+.workspace .ws-sidebar .ws-nav a:hover {
+  background: rgba(15, 23, 42, 0.055);
+  color: #0a0a0a;
+}
+
+.ws-sidebar.is-dark .ws-nav a:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+}
+
+.workspace[data-role] .ws-sidebar .ws-nav a[aria-current='page'],
+.workspace .ws-sidebar .ws-nav a[aria-current='page'] {
+  background: #ececeb;
+  color: #0a0a0a;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.workspace[data-role] .ws-sidebar .ws-nav a[aria-current='page'] svg,
+.workspace .ws-sidebar .ws-nav a[aria-current='page'] svg {
+  color: #00876b;
+}
+
+.ws-sidebar.is-dark .ws-nav a[aria-current='page'],
+.workspace[data-role] .ws-sidebar.is-dark .ws-nav a[aria-current='page'] {
+  background: #27272a;
+  color: #ffffff;
+}
+
+.ws-sidebar.is-dark .ws-nav a[aria-current='page'] svg {
+  color: #34d399;
+}
+
+.ws-sb-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-sb-count {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 500;
+  color: #787774;
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-sidebar.is-dark .ws-sb-count {
+  color: #a1a1aa;
+}
+
+.ws-sb-lock {
+  margin-left: auto;
+  color: #787774 !important;
+}
+
+/* Bottom invite strip + Account settings footer */
+.ws-sb-bottom {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.ws-sb-invite {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 0;
+}
+
+.ws-sb-invite-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #191918;
+  transition: background-color 0.13s ease;
+}
+
+.ws-sb-invite-link:hover {
+  background: rgba(15, 23, 42, 0.055);
+}
+
+.ws-sidebar.is-dark .ws-sb-invite-link {
+  color: #e4e4e7;
+}
+
+.ws-sidebar.is-dark .ws-sb-invite-link:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.ws-sb-invite-close {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #787774;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ws-sb-invite-close:hover {
+  background: rgba(15, 23, 42, 0.07);
+  color: #0a0a0a;
+}
+
+.ws-sidebar.is-dark .ws-sb-invite-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.workspace .ws-sidebar .ws-sidebar-footer {
+  margin: 0;
+  padding: 10px 4px 2px;
+  min-height: 0;
+  background: transparent;
+  border-top: 1px solid rgba(15, 23, 42, 0.07);
+  display: block;
+}
+
+.ws-sidebar.is-dark .ws-sidebar-footer {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+.workspace .ws-sidebar .ws-account-settings-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: #191918;
+  transition: background-color 0.13s ease;
+}
+
+.workspace .ws-sidebar .ws-account-settings-link:hover {
+  background: rgba(15, 23, 42, 0.055);
+}
+
+.ws-sidebar.is-dark .ws-account-settings-link {
+  color: #f4f4f5;
+}
+
+.ws-sidebar.is-dark .ws-account-settings-link:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.workspace .ws-sidebar .ws-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: #e5f5ee;
+  color: #00775e;
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.workspace .ws-sidebar .ws-account-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.workspace .ws-sidebar .ws-sidebar-footer strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #191918;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-sidebar.is-dark .ws-sidebar-footer strong {
+  color: #f4f4f5;
+}
+
+.workspace .ws-sidebar .ws-sidebar-footer small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: #787774;
+  text-transform: none;
+}
+
+.ws-sidebar.is-dark .ws-sidebar-footer small {
+  color: #a1a1aa;
+}
+
+.workspace .ws-sidebar .ws-sidebar-close {
+  display: none;
+}
+
+/* Desktop collapsed rail state */
+@media (min-width: 701px) {
+  .workspace.is-sidebar-collapsed .ws-sidebar {
+    width: 70px;
+    padding: 14px 10px 12px;
+  }
+
+  .workspace.is-sidebar-collapsed .ws-shell {
+    margin-left: 90px;
+    width: calc(100% - 90px);
+  }
+
+  .workspace.is-sidebar-collapsed .ws-sb-head {
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 10px;
+  }
+
+  .workspace.is-sidebar-collapsed .ws-sb-workspace-btn {
+    padding: 4px;
+    justify-content: center;
+  }
+
+  .workspace.is-sidebar-collapsed .ws-sb-workspace-name,
+  .workspace.is-sidebar-collapsed .ws-sb-workspace-caret,
+  .workspace.is-sidebar-collapsed .ws-sb-theme-btn,
+  .workspace.is-sidebar-collapsed .ws-sb-search-wrap,
+  .workspace.is-sidebar-collapsed .ws-sb-group,
+  .workspace.is-sidebar-collapsed .ws-sb-label,
+  .workspace.is-sidebar-collapsed .ws-sb-count,
+  .workspace.is-sidebar-collapsed .ws-sb-lock,
+  .workspace.is-sidebar-collapsed .ws-sb-invite,
+  .workspace.is-sidebar-collapsed .ws-account-meta {
+    display: none;
+  }
+
+  .workspace.is-sidebar-collapsed .ws-sb-controls {
+    width: 34px;
+    justify-content: center;
+  }
+
+  .workspace.is-sidebar-collapsed .ws-sidebar .ws-nav a,
+  .workspace.is-sidebar-collapsed .ws-sidebar .ws-account-settings-link {
+    justify-content: center;
+    padding: 8px;
+  }
+}
+
+/* Tablet range override over reference-workspace.css 1200px rule */
+@media (max-width: 1200px) and (min-width: 701px) {
+  .workspace:not(.is-sidebar-collapsed) .ws-sidebar {
+    width: 236px;
+  }
+
+  .workspace:not(.is-sidebar-collapsed) .ws-shell {
+    margin-left: 256px;
+    width: calc(100% - 256px);
+  }
+}
+
+/* Mobile drawer */
+@media (max-width: 700px) {
+  .workspace .ws-sidebar {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 280px;
+    border-radius: 0 16px 16px 0;
+    padding: 16px 14px 14px;
+    transform: translateX(-105%);
+  }
+
+  .workspace .ws-sidebar.open {
+    transform: translateX(0);
+  }
+
+  .workspace .ws-shell {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .workspace .ws-sb-collapse-btn {
+    display: none;
+  }
+
+  .workspace .ws-sidebar .ws-sidebar-close {
+    display: inline-grid;
+    place-items: center;
+    position: static;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    color: #1f2328;
+    background: transparent;
+  }
+
+  .ws-sidebar.is-dark .ws-sidebar-close {
+    color: #e4e4e7;
+  }
+}
+
+/* Seamless Notion/Linear topbar & header harmony across workspace pages */
+.workspace .ws-topbar {
+  background: transparent;
+  border-bottom: 0;
+  min-height: 60px;
+  padding: 16px 30px 4px;
+}
+
+.workspace .ws-breadcrumb {
+  font-size: 13px;
+  color: #787774;
+}
+
+.workspace .ws-breadcrumb strong {
+  color: #191918;
+  font-weight: 600;
+}
+
+.workspace .ws-period-trigger {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #ffffff;
+  color: #191918;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.workspace .ws-period-trigger:hover {
+  background: #fafaf9;
+  border-color: rgba(15, 23, 42, 0.18);
+}
+
+.workspace .ws-period-trigger > svg:first-child {
+  color: #00876b;
+}
+
+.workspace .ws-header-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.workspace .ws-header-icons > .ws-icon-button {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  padding: 0;
+  border-radius: 7px;
+  color: #1f2328;
+}
+
+.workspace .ws-header-icons > .ws-icon-button:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0a0a0a;
+}
+
+.workspace .ws-main {
+  padding: 16px 30px 44px;
+}
+
+.workspace .ws-heading {
+  margin-bottom: 22px;
+  min-height: 0;
+  align-items: center;
+}
+
+.workspace .ws-heading h1 {
+  font-size: clamp(1.625rem, 2.2vw, 1.875rem);
+  line-height: 1.18;
+  margin-bottom: 4px;
+}
+
+.workspace .ws-heading p {
+  font-size: 14px;
+  color: #6b6b68;
+  line-height: 1.5;
+}
+
+@media (min-width: 701px) {
+  .workspace:not([data-role='student']) .ws-topbar .ref-global-search {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .workspace .ws-topbar {
+    padding: 12px 16px 4px;
+    min-height: 56px;
+  }
+
+  .workspace .ws-main {
+    padding: 14px 16px 36px;
+  }
+}
