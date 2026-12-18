@@ -1,12 +1,14 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Building2,
+  Check,
   ChevronDown,
   ChevronRight,
   Copy,
   Folder,
+  Info,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -434,8 +436,301 @@ export function ClassesView({
   );
 }
 
-export function CodesView({data,copy,share}:{data:WorkspaceData;copy:(row:Row)=>void;share:(row:Row)=>void}){
- const root=rootLevel(data); const teacher=data.user.role==='teacher'&&!data.institution;const teacherCode=data.codes.find(c=>c.kind==='teacher'&&c.entity_id===data.user.id);const institution=data.codes.find(c=>c.kind==='institution');const classCodes=data.codes.filter(c=>c.kind==='class');const departments=data.codes.filter(c=>c.kind==='department');const batches=data.codes.filter(c=>c.kind==='batch');
- const group=(heading:string,rows:Row[],purpose:string)=><section className="ws-card ref-code-group"><div className="ref-card-title"><div><h2>{heading}</h2><p>{purpose}</p></div></div><div className="ref-code-group-content"><div>{rows.length?<table className="ws-table"><thead><tr><th>{heading===`${root.label} codes`?root.singular:heading==='Batch Codes'?'Batch':'Class'}</th><th>Code</th><th>Actions</th></tr></thead><tbody>{rows.map(row=><tr key={String(row.id)}><td>{String(row.label)}</td><td><code>{String(row.code)}</code></td><td><button className="ws-button ref-table-button" onClick={()=>copy(row)}><Copy size={13}/>Copy</button></td></tr>)}</tbody></table>:<p className="ws-muted">No codes yet. Create a {heading===`${root.label} codes`?root.singular.toLowerCase():heading==='Batch Codes'?'batch':'class'} to generate one.</p>}</div><aside><strong>Purpose</strong><p>{purpose}</p></aside></div></section>;
- return <div className="ref-codes-page">{teacher&&teacherCode?<><section className="ref-teacher-code"><h2>Your teacher code</h2><div><code>{String(teacherCode.code)}</code><div className="ws-actions"><button className="ws-button primary" onClick={()=>copy(teacherCode)}><Copy size={16}/>Copy code</button><button className="ws-button" onClick={()=>share(teacherCode)}><Share2 size={16}/>Share code</button></div></div><p>Share this code with your students. They link to your account first, then join individual classes using their Class Codes.</p></section><div className="ref-card-title"><div><h2>Your class codes</h2><p>Share class codes after students have linked to your Teacher Code.</p></div></div><div className="ref-code-class-grid">{classCodes.map(code=>{const cls=data.classes.find(c=>String(c.id)===String(code.entity_id));const open=['enrollment_via_id','link_based_enrollment'].includes(String(cls?.enrollment_mode));return <section className="ws-card" key={String(code.id)}><h3>{String(code.label)}</h3><small>{String(cls?.subject||'')}</small><div><code>{String(code.code)}</code><button className="ws-button ref-table-button" disabled={!open} onClick={()=>copy(code)}><Copy size={13}/>Copy</button><button className="ws-button ref-table-button" disabled={!open} onClick={()=>share(code)}><Share2 size={13}/>Share</button></div><footer><Users size={13}/>{rowList(cls?.students).length} students · {open?'Class Code active':'Self-enrollment off'}</footer></section>})}{!classCodes.length&&<div className="ref-chart-empty"><BookOpen size={30}/><strong>Create a class to get a Class Code</strong></div>}</div></>:<>{institution&&<section className="ws-card ref-institution-code"><div className="ref-card-title"><div><h2>Institute Code</h2><p>Share with teachers joining your institution. Students use Department and Batch codes.</p></div></div><div><code>{String(institution.code)}</code><button className="ws-button" onClick={()=>copy(institution)}><Copy size={14}/>Copy</button><aside><strong>Purpose</strong><p>Find and join your institution in Lernova Attendsheets.</p></aside></div></section>}{group(`${root.label} codes`,departments,'Students pair this Department Code with their Batch Code. Teachers can join using the department code.')}{group('Batch Codes',batches,'Students enter a Department Code and its Batch Code to automatically join all matching classes.')}</>}<div className="ws-notice">{teacher?'Students must link to your Teacher Code first, then use a Class Code to enroll.':'Code regeneration is restricted to the platform administrator. Request a replacement when a code is compromised.'}</div></div>;
+export function CodesView({
+  data,
+  copy,
+  share,
+}: {
+  data: WorkspaceData;
+  copy: (row: Row) => void;
+  share: (row: Row) => void;
+}) {
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+  }, []);
+
+  const handleCopy = (row: Row) => {
+    copy(row);
+    const key = String(row.id || row.code || "");
+    setCopiedId(key);
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopiedId(null), 1500);
+  };
+
+  const root = rootLevel(data);
+  const teacher = data.user.role === "teacher" && !data.institution;
+  const teacherCode = data.codes.find(
+    (c) => c.kind === "teacher" && c.entity_id === data.user.id,
+  );
+  const institution = data.codes.find((c) => c.kind === "institution");
+  const classCodes = data.codes.filter((c) => c.kind === "class");
+  const departments = data.codes.filter((c) => c.kind === "department");
+  const batches = data.codes.filter((c) => c.kind === "batch");
+
+  const renderGroup = (heading: string, rows: Row[], purpose: string, unitCol: string) => (
+    <section className="ws-v2-card">
+      <div className="ws-v2-card-head">
+        <div>
+          <h2>{heading}</h2>
+          <p>{purpose}</p>
+        </div>
+      </div>
+
+      {rows.length ? (
+        <div className="ws-v2-table-wrap">
+          <table className="ws-v2-table">
+            <thead>
+              <tr>
+                <th scope="col">{unitCol}</th>
+                <th scope="col">Code</th>
+                <th scope="col" style={{ textAlign: "right" }}>
+                  Actions
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const rowKey = String(row.id || row.code || "");
+                const isCopied = copiedId === rowKey;
+                return (
+                  <tr key={rowKey}>
+                    <td>
+                      <strong style={{ fontWeight: 500, color: "#0a0a0a" }}>
+                        {String(row.label)}
+                      </strong>
+                    </td>
+                    <td>
+                      <code className="ws-v2-mono">{String(row.code)}</code>
+                    </td>
+                    <td style={{ textAlign: "right" }}>
+                      <div className="ws-v2-row-actions">
+                        <button
+                          type="button"
+                          className="ws-v2-ghost-btn"
+                          onClick={() => handleCopy(row)}
+                        >
+                          {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                          {isCopied ? "Copied" : "Copy"}
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-v2-icon-btn"
+                          aria-label={`Share ${String(row.label)} code`}
+                          onClick={() => share(row)}
+                        >
+                          <Share2 size={14} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div style={{ padding: "0 22px 22px" }}>
+          <div className="ov-empty-box" style={{ minHeight: 130 }}>
+            <strong>No {heading.toLowerCase()} yet</strong>
+            <p>
+              Create a {unitCol.toLowerCase()} in your workspace structure to generate an enrollment
+              code.
+            </p>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+
+  return (
+    <div className="ws-v2-stack">
+      {teacher && teacherCode ? (
+        <>
+          <section className="code-hero-card">
+            <div className="code-hero-top">
+              <div>
+                <span className="code-hero-kicker">Teacher code</span>
+                <h2>Your personal teacher join code</h2>
+                <p>
+                  Share this code with your students so they can link to your account before joining
+                  individual classes.
+                </p>
+              </div>
+            </div>
+            <div className="code-hero-row">
+              <code className="code-hero-value">{String(teacherCode.code)}</code>
+              <div className="ov-header-pills">
+                <button
+                  type="button"
+                  className="ov-pill-btn is-primary"
+                  onClick={() => handleCopy(teacherCode)}
+                >
+                  {copiedId === String(teacherCode.id || teacherCode.code || "") ? (
+                    <Check size={14} />
+                  ) : (
+                    <Copy size={14} />
+                  )}
+                  {copiedId === String(teacherCode.id || teacherCode.code || "")
+                    ? "Copied"
+                    : "Copy code"}
+                </button>
+                <button
+                  type="button"
+                  className="ov-pill-btn"
+                  onClick={() => share(teacherCode)}
+                >
+                  <Share2 size={14} />
+                  Share
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <div className="cl-list-head">
+            <span className="cl-list-count">Your class codes ({classCodes.length})</span>
+            <p className="cl-list-note">
+              Share class codes after students have linked to your teacher code.
+            </p>
+          </div>
+
+          {classCodes.length ? (
+            <div className="cl-grid">
+              {classCodes.map((code) => {
+                const cls = data.classes.find((c) => String(c.id) === String(code.entity_id));
+                const open = ["enrollment_via_id", "link_based_enrollment"].includes(
+                  String(cls?.enrollment_mode),
+                );
+                const codeKey = String(code.id || code.code || "");
+                const isCopied = copiedId === codeKey;
+                const studentCount = rowList(cls?.students).length;
+                return (
+                  <section className="code-class-card" key={codeKey}>
+                    <div className="cl-card-top">
+                      <div className="cl-card-title">
+                        <h3>{String(code.label)}</h3>
+                        <small>{String(cls?.subject || "Class code")}</small>
+                      </div>
+                      <span className={`ws-v2-status ${open ? "is-active" : ""}`}>
+                        <i aria-hidden="true" />
+                        {open ? "Active" : "Off"}
+                      </span>
+                    </div>
+                    <div className="code-class-value">
+                      <code>{String(code.code)}</code>
+                      <div className="ws-v2-row-actions">
+                        <button
+                          type="button"
+                          className="ws-v2-ghost-btn"
+                          disabled={!open}
+                          onClick={() => handleCopy(code)}
+                        >
+                          {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                          {isCopied ? "Copied" : "Copy"}
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-v2-icon-btn"
+                          disabled={!open}
+                          aria-label={`Share ${String(code.label)} code`}
+                          onClick={() => share(code)}
+                        >
+                          <Share2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                    <footer className="cl-card-foot" style={{ paddingTop: 10 }}>
+                      <span className="ws-v2-subline" style={{ marginTop: 0 }}>
+                        <Users size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                        {studentCount} {studentCount === 1 ? "student" : "students"}
+                      </span>
+                      <span className="cl-mode-pill">
+                        {open ? "Self-enrollment on" : "Self-enrollment off"}
+                      </span>
+                    </footer>
+                  </section>
+                );
+              })}
+            </div>
+          ) : (
+            <section className="ws-v2-card" style={{ padding: 20 }}>
+              <div className="ov-empty-box">
+                <BookOpen size={24} color="#8a8a86" />
+                <strong>Create a class to get a Class Code</strong>
+                <p>Class enrollment codes are generated automatically for new classes.</p>
+              </div>
+            </section>
+          )}
+        </>
+      ) : (
+        <>
+          {institution && (
+            <section className="code-hero-card">
+              <div className="code-hero-top">
+                <div>
+                  <span className="code-hero-kicker">Institution access</span>
+                  <h2>Institute Code</h2>
+                  <p>
+                    Share with teachers joining your institution. Students pair a{" "}
+                    {root.singular.toLowerCase()} code and batch code below.
+                  </p>
+                </div>
+              </div>
+              <div className="code-hero-row">
+                <code className="code-hero-value">{String(institution.code)}</code>
+                <div className="ov-header-pills">
+                  <button
+                    type="button"
+                    className="ov-pill-btn is-primary"
+                    onClick={() => handleCopy(institution)}
+                  >
+                    {copiedId === String(institution.id || institution.code || "") ? (
+                      <Check size={14} />
+                    ) : (
+                      <Copy size={14} />
+                    )}
+                    {copiedId === String(institution.id || institution.code || "")
+                      ? "Copied"
+                      : "Copy code"}
+                  </button>
+                  <button
+                    type="button"
+                    className="ov-pill-btn"
+                    onClick={() => share(institution)}
+                  >
+                    <Share2 size={14} />
+                    Share
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {renderGroup(
+            `${root.label} codes`,
+            departments,
+            `Students pair this ${root.singular.toLowerCase()} code with their batch code. Teachers can join using the ${root.singular.toLowerCase()} code.`,
+            root.singular,
+          )}
+
+          {renderGroup(
+            "Batch codes",
+            batches,
+            `Students enter a ${root.singular.toLowerCase()} code and its batch code to automatically join all matching classes.`,
+            "Batch",
+          )}
+        </>
+      )}
+
+      <div className="ws-v2-banner" role="status">
+        <Info size={16} aria-hidden="true" />
+        <span>
+          {teacher
+            ? "Students must link to your Teacher Code first, then use a Class Code to enroll."
+            : "Code regeneration is restricted to the platform administrator. Request a replacement when a code is compromised."}
+        </span>
+      </div>
+    </div>
+  );
 }

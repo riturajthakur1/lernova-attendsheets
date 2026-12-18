@@ -774,14 +774,18 @@ function TeacherClassroom() {
   }
 
   const activeClass = classes.find(c => c.id === activeClassId);
+  const workspaceName = String(workspaceContext?.institution?.name || 'Lernova');
+  const pendingAbsenceCount = (workspaceContext?.absences || []).filter((row) =>
+    ['pending', 'submitted', 'clarification_requested'].includes(String(row.status || '')),
+  ).length;
 
   return (
     <div className={`lernova-classroom min-h-screen h-screen flex flex-col overflow-hidden ${sidebarCollapsed ? 'navigation-collapsed' : ''}`}>
       <header className="classroom-topbar">
         <button data-mobile-menu onClick={() => smallViewport?setMobileMenuOpen(!mobileMenuOpen):setSidebarCollapsed(!sidebarCollapsed)} aria-label="Toggle classroom navigation"><Menu size={20}/></button>
-        <Link href="/dashboard/overview" className="classroom-mobile-brand"><Image src="/logo.png" alt="" width={31} height={31}/><span><strong>Lernova</strong><small>ATTENDSHEETS</small></span></Link>
+        <Link href="/dashboard/overview" className="classroom-mobile-brand"><Image src="/logo.png" alt="" width={28} height={28}/><span><strong>Lernova</strong><small>ATTENDSHEETS</small></span></Link>
         <div className="classroom-breadcrumb"><Link href="/dashboard/classes">Classes</Link><ChevronRight size={13}/><span>{activeClass?.name || (showImportState ? 'Create class' : 'My classes')}</span>{activeClass&&<><ChevronRight size={13}/><strong>Attendance</strong></>}</div>
-        <div className="classroom-topbar-actions"><Link href="/dashboard/overview">Workspace</Link><span className="classroom-year">{new Date(currentYear,currentMonth).toLocaleDateString('en-GB',{month:'long',year:'numeric'})}</span><Link href="/dashboard/devices" aria-label="Device requests"><Bell size={18}/>{pendingDeviceRequests>0&&<i/>}</Link></div>
+        <div className="classroom-topbar-actions"><Link href="/dashboard/overview" className="classroom-top-pill">Workspace</Link><span className="classroom-year">{new Date(currentYear,currentMonth).toLocaleDateString('en-GB',{month:'long',year:'numeric'})}</span><Link href="/dashboard/devices" className="classroom-top-bell" aria-label="Device requests"><Bell size={16}/>{pendingDeviceRequests>0&&<i/>}</Link></div>
       </header>
 
       {/* Main Content */}
@@ -804,11 +808,15 @@ function TeacherClassroom() {
           onUpdateClassName={handleUpdateClassName}
           onOpenDeviceRequests={() => setShowDeviceRequestsModal(true)}
           pendingDeviceRequests={pendingDeviceRequests}
+          pendingAbsenceCount={pendingAbsenceCount}
+          workspaceName={workspaceName}
+          userName={user?.name}
+          onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
         />
 
         <main className="classroom-main flex-1 overflow-y-auto">
           {syncError&&<div className="classroom-error" role="alert">{syncError}<button onClick={()=>setSyncError('')} aria-label="Dismiss error">×</button></div>}
-          {!showImportState && !showAllClasses && activeClass && (activeClass.academic_path_label || activeClass.batch_name || workspaceContext?.structure?.requires_batch) && <p className="mb-4 break-words text-xs leading-relaxed text-slate-600"><span className="font-semibold text-emerald-800">Batch / curriculum</span> · {activeClass.academic_path_label || activeClass.batch_name || 'Batch not assigned'}</p>}
+          {!showImportState && !showAllClasses && activeClass && (activeClass.academic_path_label || activeClass.batch_name || workspaceContext?.structure?.requires_batch) && <div className="classroom-path-pill"><span>Batch · Curriculum</span><strong>{activeClass.academic_path_label || activeClass.batch_name || 'Batch not assigned'}</strong></div>}
           {!classesLoaded ? <div role="status" className="p-8 text-slate-600">Loading classroom…</div> : showImportState && !user?.institution_id ? (
             <ImportDataState
               initialMode={initialIntent==='new-import'?'import_data':typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('intent')==='qr'?'enrollment_via_id':typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('intent')==='import'?'import_data':undefined}

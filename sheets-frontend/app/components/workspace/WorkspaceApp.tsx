@@ -65,7 +65,12 @@ import type {
 import ModalLayer from "../ModalLayer";
 import AttendanceDetail from "./AttendanceDetail";
 import WorkspaceOverview, { classAttendance } from "./WorkspaceOverview";
-import { AttendanceHubView, StudentsDirectoryView } from "./WorkspaceSectionViews";
+import {
+  AbsencesQueueView,
+  AttendanceHubView,
+  DevicesQueueView,
+  StudentsDirectoryView,
+} from "./WorkspaceSectionViews";
 import StudentInstituteJoin from "./StudentInstituteJoin";
 import TeacherEmptyClasses from "./TeacherEmptyClasses";
 import PersonProfile from "./PersonProfile";
@@ -110,11 +115,6 @@ const greetingName = (value: unknown) => {
     return `${parts[0]} ${parts[1]}`;
   }
   return parts[0] || "there";
-};
-const deviceLabel = (value: unknown) => {
-  if (!value || typeof value !== 'object') return text(value, 'Device details unavailable');
-  const device = value as Row;
-  return text(device.name, [device.browser, device.os, device.device].filter(Boolean).join(' · ') || 'Registered device');
 };
 const records = (value: unknown): Row[] =>
   Array.isArray(value) ? value.filter((x) => x && typeof x === "object") : [];
@@ -649,10 +649,6 @@ function WorkspaceView({
   const [personDepartment, setPersonDepartment] = useState("");
   const [personStatus, setPersonStatus] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [absenceStatus, setAbsenceStatus] = useState('all');
-  const [deviceStatus, setDeviceStatus] = useState('pending');
-  const [absenceClass, setAbsenceClass] = useState('');
-  const [absenceDate, setAbsenceDate] = useState('');
   const classOpenRequest = useRef(0);
   useEffect(() => () => { classOpenRequest.current++; }, []);
   const dateRange = useMemo(() => rangeForPeriod(period), [period]);
@@ -660,7 +656,6 @@ function WorkspaceView({
   const changePeriod = (value: WorkspacePeriod) => {
     classOpenRequest.current++;
     setPeriod(value);
-    setAbsenceDate('');
     if (user?.id) saveWorkspacePeriod(user.id, value);
   };
   const [profileFocus, setProfileFocus] = useState<Row|null>(null);
@@ -1650,157 +1645,19 @@ function WorkspaceView({
     );
   else if (section === "absences")
     content = (
-      <Card
-        heading={isStudent ? "My absence reasons" : "Absence review queue"}
-        description="Reasons explain an absence; they do not change the saved attendance status."
-      >
-        <Table
-          rows={periodData.absences.filter(row=>(absenceStatus==='all'||row.status===absenceStatus)&&(!absenceClass||String(row.class_id)===absenceClass)&&(!absenceDate||row.date===absenceDate))}
-          action={<><select aria-label="Filter absence class" value={absenceClass} onChange={e=>setAbsenceClass(e.target.value)}><option value="">All classes</option>{data.classes.map(cls=><option value={String(cls.id)} key={String(cls.id)}>{text(cls.name)}</option>)}</select><input aria-label="Filter absence date" type="date" value={absenceDate} onChange={e=>setAbsenceDate(e.target.value)}/><button className="ws-small-link" onClick={()=>{setAbsenceClass('');setAbsenceDate('');}}>Clear filters</button></>}
-          empty="No absence reasons are awaiting attention."
-          columns={[
-            ...(!isStudent
-              ? [
-                  {
-                    key: "student_name",
-                    label: "Student",
-                    render: (row: Row) => <Person row={row} />,
-                  },
-                ]
-              : []),
-            { key: "class_name", label: "Class" },
-            { key: "date", label: "Date" },
-            { key: "session_name", label: "Session" },
-            {
-              key: "reason",
-              label: "Reason",
-              render: (row) => (
-                <div className="ws-wrap">
-                  {text(row.reason, "Not submitted")}
-                </div>
-              ),
-            },
-            {
-              key: "status",
-              label: "Status",
-              render: (row) => <Badge value={row.status} />,
-            },
-            {
-              key: "actions",
-              label: "Action",
-              render: (row) => (
-                <button
-                  className="ws-small-link"
-                  onClick={() =>
-                    isStudent &&
-                    !["pending", "clarification_requested"].includes(
-                      text(row.status),
-                    )
-                      ? makeDialog({
-                          title: "Absence reason",
-                          content: (
-                            <>
-                              <p className="ws-muted">
-                                {text(row.class_name)} · {text(row.date)}
-                              </p>
-                              <Badge value={row.status} />
-                              <p className="ws-wrap ws-section-gap">
-                                {text(row.reason)}
-                              </p>
-                              {row.review_note ? (
-                                <Notice>
-                                  Reviewer note: {text(row.review_note)}
-                                </Notice>
-                              ) : null}
-                            </>
-                          ),
-                        })
-                      : reviewAbsence(row)
-                  }
-                >
-                  {isStudent
-                    ? ["pending", "clarification_requested"].includes(
-                        text(row.status),
-                      )
-                      ? "Submit reason"
-                      : "View reason"
-                    : "Review"}
-                </button>
-              ),
-            },
-          ]}
-        />
-      </Card>
+      <AbsencesQueueView
+        absences={periodData.absences}
+        classes={data.classes}
+        periodLabel={dateRange.label}
+        onReview={reviewAbsence}
+      />
     );
   else if (section === "devices")
     content = (
-      <>
-        <Notice>
-          Approved devices can be used for attendance. Approval decisions are
-          limited to the teacher or department administrator assigned to each
-          request.
-        </Notice>
-        <Card
-          heading={
-            isStudent ? "My devices & requests" : "Device approval requests"
-          }
-        >
-          <Table
-            rows={displayedDevices.filter(row=>deviceStatus==='all'||row.status===deviceStatus)}
-            empty={
-              isStudent
-                ? "Request approval for this device before marking attendance."
-                : "Device requests from your students will appear here."
-            }
-            columns={[
-              ...(!isStudent
-                ? [{ key: "student_name", label: "Student" }]
-                : []),
-              {
-                key: "device_info",
-                label: "Device",
-                render: (row) => (
-                  <div className="ws-wrap">{deviceLabel(row.device_info)}</div>
-                ),
-              },
-              {
-                key: "created_at",
-                label: "Requested",
-                render: (row) => text(row.created_at).split("T")[0],
-              },
-              {
-                key: "status",
-                label: "Status",
-                render: (row) => <Badge value={row.status} />,
-              },
-              {
-                key: "actions",
-                label: "Action",
-                render: (row) => (
-                  <div className="ws-actions">
-                    {!isStudent && row.status === "pending" && (
-                      <button
-                        className="ws-small-link"
-                        onClick={() => reviewDevice(row)}
-                      >
-                        Review request
-                      </button>
-                    )}
-                    {isStudent && row.status === "approved" && (
-                      <button
-                        className="ws-small-link"
-                        onClick={() => revokeDevice(row)}
-                      >
-                        Revoke
-                      </button>
-                    )}
-                  </div>
-                ),
-              },
-            ]}
-          />
-        </Card>
-      </>
+      <DevicesQueueView
+        devices={displayedDevices}
+        onReviewDevice={reviewDevice}
+      />
     );
   else if (section === "codes")
     content = (
@@ -2304,8 +2161,6 @@ function WorkspaceView({
   if (section === 'departments' && isManager) content = <AcademicStructureView data={data} token={token} onSaved={()=>{setNotice('');void load();}} editRoot={editDepartment} removeRoot={removeDepartment} onAssignTeacher={assignTeacher} onOpenClass={row=>void viewClass(row)}/>;
   if (section === 'classes' && !isStudent && (data.classes.length > 0 || isManager)) content = <ClassesView data={periodData} open={row=>void viewClass(row)} edit={editClass} remove={removeClass} onAssignTeacher={assignTeacher}/>;
   if (section === 'codes' && !isPlatform) content = <CodesView data={data} copy={row=>void copyCode(row)} share={row=>void shareCode(row)}/>;
-  if (section === 'absences' && !isStudent) content = <><div className="ws-tabs ref-queue-tabs" role="tablist">{['all','pending','submitted','clarification_requested','acknowledged','rejected'].map(status=><button key={status} role="tab" aria-selected={absenceStatus===status} onClick={()=>setAbsenceStatus(status)}>{title(status)}<span>{status==='all'?periodData.absences.length:periodData.absences.filter(row=>row.status===status).length}</span></button>)}</div>{content}</>;
-  if (section === 'devices' && !isStudent) content = <><div className="ws-tabs ref-queue-tabs" role="tablist">{['pending','approved','rejected'].map(status=><button key={status} role="tab" aria-selected={deviceStatus===status} onClick={()=>setDeviceStatus(status)}>{title(status)}<span>{data.devices.filter(row=>row.status===status).length}</span></button>)}</div>{content}</>;
   if (profileFocus) { const person = [...data.teachers,...data.students].find(row=>row.id===profileFocus.id)||profileFocus; content = <><div className="ws-actions"><button className="ws-small-link ref-profile-back" onClick={()=>setProfileFocus(null)}>‹ Back to {person.role === 'teacher' ? 'teachers' : 'students'}</button>{isManager && ['teacher', 'student'].includes(String(person.role)) && <><button className="ws-button" onClick={()=>removePerson(person)}>Remove from institution</button><button className="ws-button danger" onClick={()=>deletePersonAccount(person)}>Delete account</button></>}</div><PersonProfile person={person} data={periodData} token={token} onSaved={()=>void load()} edit={()=>editPerson(person)} openClass={row=>void viewClass(row)}/></>; }
   if (studentVisual) content = <StudentWorkspaceViews data={periodData} period={dateRange} section={section} onJoin={joinClass} onExplain={reviewAbsence} onRequestDevice={deviceRequest} onRemoveDevice={revokeDevice} onClassOpen={row=>void viewClass(row)} />;
   if (isStudent && data.pending_enrollments?.length) content = <><div className="ws-notice" role="status">Some batch classes are waiting for enrollment. Ask your administrator to resolve these limits: {data.pending_enrollments.map(item=>`${item.class_name}: ${item.reason}`).join('; ')}. Enrollment retries when you refresh.</div>{content}</>;

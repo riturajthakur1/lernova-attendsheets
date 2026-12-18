@@ -582,6 +582,69 @@
   flex-shrink: 0;
 }
 
+.ws-v2-banner.is-error {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
+.ws-v2-banner.is-error svg {
+  color: #dc2626;
+}
+
+.ws-v2-banner.is-warn {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.ws-v2-banner.is-warn svg {
+  color: #d97706;
+}
+
+.workspace .ws-v2-date {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #ffffff;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #37352f;
+}
+
+.workspace .ws-v2-date:focus {
+  outline: none;
+  border-color: rgba(0, 135, 107, 0.45);
+  box-shadow: 0 0 0 3px rgba(0, 135, 107, 0.1);
+}
+
+.ws-v2-seg-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ws-v2-seg-wrap::-webkit-scrollbar {
+  display: none;
+}
+
+.ws-v2-reason {
+  max-width: 240px;
+  white-space: normal;
+  line-height: 1.45;
+  color: #37352f;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ws-v2-reason.is-empty {
+  color: #9b9a97;
+  font-style: italic;
+}
+
 /* Classes View cards */
 .cl-list-head {
   display: flex;
@@ -794,6 +857,169 @@
   cursor: not-allowed;
 }
 
+/* Join codes */
+.code-hero-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 16px;
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.code-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.code-hero-kicker {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #00876b;
+  margin-bottom: 4px;
+}
+
+.code-hero-top h2 {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  color: #0a0a0a;
+}
+
+.code-hero-top p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #6b6b68;
+  max-width: 62ch;
+}
+
+.code-hero-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.code-hero-value {
+  display: inline-flex;
+  align-items: center;
+  padding: 10px 16px;
+  border-radius: 11px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #fafaf9;
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #0a0a0a;
+}
+
+.code-class-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.code-class-value {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fafaf9;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+}
+
+.code-class-value code {
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #0a0a0a;
+  overflow-wrap: anywhere;
+}
+
+/* Reports builder */
+.rep-form {
+  padding: 0 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rep-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.rep-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.rep-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rep-field span {
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b6b68;
+}
+
+.workspace .rep-field .ws-v2-select,
+.workspace .rep-field .ws-v2-date {
+  width: 100%;
+}
+
+.rep-footer {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rep-dates {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.rep-dates .rep-field {
+  min-width: 150px;
+}
+
+.rep-chart-pad {
+  padding: 6px 22px 22px;
+}
+
 @media (max-width: 1120px) {
   .cl-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -819,6 +1045,18 @@
   .workspace .ws-v2-search {
     max-width: none;
     flex-basis: 100%;
+  }
+
+  .code-hero-card {
+    padding: 18px 16px;
+  }
+
+  .code-hero-value {
+    font-size: 18px;
+  }
+
+  .rep-form {
+    padding: 0 16px 18px;
   }
 }
 

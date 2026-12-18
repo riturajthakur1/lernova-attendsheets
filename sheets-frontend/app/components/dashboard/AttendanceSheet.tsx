@@ -6,7 +6,7 @@ import { apiFetch, authorizationHeaders, currentAccessToken, API_URL } from '@/l
 
 import ModalLayer from '../ModalLayer';
 import React, { useState } from 'react';
-import { Plus, X, Users, Trash2, Settings, Download, FileText, FileSpreadsheet, Check, Edit2, QrCode, UserPlus, Search, ArrowUpDown, Upload, ChevronLeft, ChevronRight, ShieldCheck } from 'lucide-react';
+import { Plus, X, Users, Trash2, Settings, Download, FileText, FileSpreadsheet, Check, Edit2, QrCode, UserPlus, Search, ArrowUpDown, Upload, ChevronLeft, ChevronRight, ChevronDown, ShieldCheck } from 'lucide-react';
 import { MultiSessionModal } from './MultiSessionAttendance';
 import { RosterImport } from './RosterImport';
 import { DaySessionsDrawer } from './DaySessionsDrawer';
@@ -147,6 +147,25 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
   const [pendingExportType, setPendingExportType] = useState<'csv' | 'excel' | null>(null);
   const [copiedClassId, setCopiedClassId] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [classMenuOpen, setClassMenuOpen] = useState(false);
+  const classMenuRef = React.useRef<HTMLDivElement | null>(null);
+  React.useEffect(() => {
+    if (!classMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (classMenuRef.current && !classMenuRef.current.contains(event.target as Node)) {
+        setClassMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setClassMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [classMenuOpen]);
   const defaultSortingMode: SortingMode =
     activeClass.enrollment_mode === 'import_data' ? 'file_order' : 'ascending';
   const sortingMode: SortingMode = (activeClass.sorting_mode as SortingMode) || defaultSortingMode;
@@ -1092,7 +1111,52 @@ export const AttendanceSheet: React.FC<AttendanceSheetProps> = ({
               ) : (
                 <div>
                   <div className="flex items-center gap-2 mb-2">
-                    <label className="classroom-class-select"><span className="sr-only">Select class</span><select value={activeClass.id} onChange={event=>onClassSelect(Number(event.target.value))}>{classOptions.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select><small>{activeClass.students.length} students</small></label>
+                    <div className="classroom-class-select" ref={classMenuRef}>
+                      <div className="classroom-class-dropdown">
+                        <button
+                          type="button"
+                          className="classroom-class-trigger"
+                          aria-label="Select class"
+                          aria-haspopup="listbox"
+                          aria-expanded={classMenuOpen}
+                          onClick={() => setClassMenuOpen((open) => !open)}
+                        >
+                          <span className="classroom-class-trigger-label">{activeClass.name}</span>
+                          <ChevronDown
+                            size={14}
+                            className={`classroom-class-trigger-caret${classMenuOpen ? ' is-open' : ''}`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                        {classMenuOpen && (
+                          <div className="classroom-class-popover" role="listbox" aria-label="Select class">
+                            {classOptions.map((row) => {
+                              const selected = row.id === activeClass.id;
+                              return (
+                                <button
+                                  key={row.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={selected}
+                                  className={`classroom-class-option${selected ? ' is-selected' : ''}`}
+                                  onClick={() => {
+                                    setClassMenuOpen(false);
+                                    if (row.id !== activeClass.id) onClassSelect(row.id);
+                                  }}
+                                >
+                                  <span className="classroom-class-option-name">{row.name}</span>
+                                  <span className="classroom-class-option-meta">
+                                    {row.students.length} students
+                                    {selected && <Check size={14} aria-hidden="true" />}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                      <small>{activeClass.students.length} students</small>
+                    </div>
                     {canManageClass && (<button
                       onClick={() => setIsEditingClassName(true)}
                       className="p-1.5 sm:p-2 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer group flex-shrink-0"
