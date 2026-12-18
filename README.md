@@ -2,6 +2,56 @@
 
 Attendance management for teachers, students, institutions, department administrators and platform administrators. The app includes academic structure/batches/semesters, course assignments, attendance and QR sessions, device approval, absence explanations, reporting and account settings. Public marketing pages share the frontend.
 
+## Interface showcase
+
+### Public site & onboarding
+
+#### Landing page (`/`)
+![Lernova Attendsheets Landing Page](docs/screenshots/01-landing.png)
+
+#### Pricing (`/pricing`) & Request a demo (`/demo`)
+| Pricing | Request a demo |
+| --- | --- |
+| ![Pricing](docs/screenshots/02-pricing.png) | ![Request a demo](docs/screenshots/04-demo.png) |
+
+#### About (`/about`) & Authentication (`/auth`)
+| About | Sign in / Create account |
+| --- | --- |
+| ![About](docs/screenshots/03-about.png) | ![Authentication](docs/screenshots/05-auth.png) |
+
+### Teacher Workspace
+
+#### Overview (`/dashboard/overview`)
+![Teacher Workspace Overview](docs/screenshots/06-workspace-overview.png)
+
+#### Classes (`/dashboard/classes`) & Students (`/dashboard/students`)
+| Classes | Students |
+| --- | --- |
+| ![Classes](docs/screenshots/07-workspace-classes.png) | ![Students](docs/screenshots/08-workspace-students.png) |
+
+#### Attendance (`/dashboard/attendance`) & Reports (`/dashboard/reports`)
+| Attendance | Reports |
+| --- | --- |
+| ![Attendance](docs/screenshots/09-workspace-attendance.png) | ![Reports](docs/screenshots/13-workspace-reports.png) |
+
+#### Absence reasons (`/dashboard/absences`) & Devices (`/dashboard/devices`)
+| Absence reasons | Devices |
+| --- | --- |
+| ![Absence reasons](docs/screenshots/10-workspace-absences.png) | ![Devices](docs/screenshots/11-workspace-devices.png) |
+
+#### Join codes (`/dashboard/codes`) & Settings (`/dashboard/settings`)
+| Join codes | Settings |
+| --- | --- |
+| ![Join codes](docs/screenshots/12-workspace-codes.png) | ![Settings](docs/screenshots/14-workspace-settings.png) |
+
+### Classroom & Anti-Proxy QR
+
+#### Mark attendance (`/dashboard`)
+![Mark Attendance Sheet](docs/screenshots/15-mark-attendance.png)
+
+#### Live Anti-Proxy QR session (`/dashboard`)
+![Live Anti-Proxy QR Attendance Session](docs/screenshots/16-anti-proxy-qr.png)
+
 ## Project layout
 
 - `sheets-frontend/`: Next.js application, marketing pages, public brand assets, client API utilities.
