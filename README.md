@@ -1,4 +1,5 @@
-# Lernova Attendsheets
+# Lernova Attendsheets Redesign 
+
 
 Attendance management for teachers, students, institutions, department administrators and platform administrators. The app includes academic structure/batches/semesters, course assignments, attendance and QR sessions, device approval, absence explanations, reporting and account settings. Public marketing pages share the frontend.
 
